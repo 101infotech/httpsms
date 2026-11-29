@@ -111,11 +111,6 @@ const timezones = (() => {
 
 const apiKey = computed(() => authStore.user?.api_key ?? '')
 
-const hasActiveSubscription = computed(() => {
-  if (authStore.user === null) return true
-  return authStore.user.subscription_renews_at != null
-})
-
 const phoneNumbers = computed(() =>
   phonesStore.phones.map((phone) => phone.phone_number),
 )
@@ -1329,15 +1324,7 @@ onMounted(async () => {
             <h5 class="text-headline-large text-error mb-3 mt-10">
               Delete Account
             </h5>
-            <p v-if="hasActiveSubscription" class="text-medium-emphasis">
-              You cannot delete your account because you have an active
-              subscription on Saubhagya SMS.
-              <NuxtLink class="text-decoration-none" to="/billing"
-                >Cancel your subscription</NuxtLink
-              >
-              before deleting your account.
-            </p>
-            <p v-else class="text-medium-emphasis">
+            <p class="text-medium-emphasis">
               You can delete all your data on Saubhagya SMS by clicking the
               button below. This action is <b>irreversible</b> and all your data
               will be permanently deleted from the Saubhagya SMS database
@@ -1347,7 +1334,6 @@ onMounted(async () => {
               color="error"
               :loading="deletingAccount"
               class="mt-2"
-              :disabled="hasActiveSubscription"
               @click="showDeleteAccountDialog = true"
             >
               <VIcon start :icon="mdiDelete" />

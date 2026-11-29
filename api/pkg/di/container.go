@@ -29,7 +29,6 @@ import (
 	mexporter "github.com/GoogleCloudPlatform/opentelemetry-operations-go/exporter/metric"
 	cloudtrace "github.com/GoogleCloudPlatform/opentelemetry-operations-go/exporter/trace"
 	"github.com/NdoleStudio/httpsms/pkg/cache"
-	"github.com/NdoleStudio/lemonsqueezy-go"
 	"github.com/hashicorp/go-retryablehttp"
 	"github.com/redis/go-redis/extra/redisotel/v9"
 	"github.com/redis/go-redis/v9"
@@ -149,8 +148,6 @@ func NewContainer(projectID string, version string) (container *Container) {
 
 	container.RegisterWebhookRoutes()
 	container.RegisterWebhookListeners()
-
-	container.RegisterLemonsqueezyRoutes()
 
 	container.RegisterIntegration3CXRoutes()
 	container.RegisterIntegration3CXListeners()
@@ -999,11 +996,7 @@ func (container *Container) BillingService() (service *services.BillingService) 
 	return services.NewBillingService(
 		container.Logger(),
 		container.Tracer(),
-		container.InMemoryCache(),
-		container.Mailer(),
-		container.UserEmailFactory(),
 		container.BillingUsageRepository(),
-		container.UserRepository(),
 	)
 }
 
@@ -1124,10 +1117,8 @@ func (container *Container) UserService() (service *services.UserService) {
 		container.UserRepository(),
 		container.Mailer(),
 		container.UserEmailFactory(),
-		container.LemonsqueezyClient(),
 		container.EventDispatcher(),
 		container.FirebaseAuthClient(),
-		container.HTTPClient("lemonsqueezy"),
 	)
 }
 
@@ -1294,29 +1285,6 @@ func (container *Container) RegisterMessageSendScheduleListeners() {
 	}
 }
 
-// LemonsqueezyService creates a new instance of services.LemonsqueezyService
-func (container *Container) LemonsqueezyService() (service *services.LemonsqueezyService) {
-	container.logger.Debug(fmt.Sprintf("creating %T", service))
-	return services.NewLemonsqueezyService(
-		container.Logger(),
-		container.Tracer(),
-		container.UserRepository(),
-		container.EventDispatcher(),
-	)
-}
-
-// LemonsqueezyHandler creates a new instance of handlers.LemonsqueezyHandler
-func (container *Container) LemonsqueezyHandler() (handler *handlers.LemonsqueezyHandler) {
-	container.logger.Debug(fmt.Sprintf("creating %T", handler))
-
-	return handlers.NewLemonsqueezyHandler(
-		container.Logger(),
-		container.Tracer(),
-		container.LemonsqueezyService(),
-		container.LemonsqueezyHandlerValidator(),
-	)
-}
-
 // Integration3CXHandler creates a new instance of handlers.Integration3CXHandler
 func (container *Container) Integration3CXHandler() (handler *handlers.Integration3CXHandler) {
 	container.logger.Debug(fmt.Sprintf("creating %T", handler))
@@ -1357,32 +1325,12 @@ func (container *Container) DiscordHandler() (handler *handlers.DiscordHandler) 
 	)
 }
 
-// LemonsqueezyHandlerValidator creates a new instance of validators.LemonsqueezyHandlerValidator
-func (container *Container) LemonsqueezyHandlerValidator() (validator *validators.LemonsqueezyHandlerValidator) {
-	container.logger.Debug(fmt.Sprintf("creating %T", validator))
-	return validators.NewLemonsqueezyHandlerValidator(
-		container.Logger(),
-		container.Tracer(),
-		container.LemonsqueezyClient(),
-	)
-}
-
 // PhoneAPIKeyHandlerValidator creates a new instance of validators.PhoneAPIKeyHandlerValidator
 func (container *Container) PhoneAPIKeyHandlerValidator() (validator *validators.PhoneAPIKeyHandlerValidator) {
 	container.logger.Debug(fmt.Sprintf("creating %T", validator))
 	return validators.NewPhoneAPIKeyHandlerValidator(
 		container.Logger(),
 		container.Tracer(),
-	)
-}
-
-// LemonsqueezyClient creates a new instance of lemonsqueezy.Client
-func (container *Container) LemonsqueezyClient() (client *lemonsqueezy.Client) {
-	container.logger.Debug(fmt.Sprintf("creating %T", client))
-	return lemonsqueezy.New(
-		lemonsqueezy.WithHTTPClient(container.HTTPClient("lemonsqueezy")),
-		lemonsqueezy.WithAPIKey(os.Getenv("LEMONSQUEEZY_API_KEY")),
-		lemonsqueezy.WithSigningSecret(os.Getenv("LEMONSQUEEZY_SIGNING_SECRET")),
 	)
 }
 
@@ -1417,12 +1365,6 @@ func (container *Container) PlunkClient() (client *plunk.Client) {
 		plunk.WithSecretKey(os.Getenv("PLUNK_SECRET_KEY")),
 		plunk.WithPublicKey(os.Getenv("PLUNK_PUBLIC_KEY")),
 	)
-}
-
-// RegisterLemonsqueezyRoutes registers routes for the /lemonsqueezy prefix
-func (container *Container) RegisterLemonsqueezyRoutes() {
-	container.logger.Debug(fmt.Sprintf("registering %T routes", &handlers.LemonsqueezyHandler{}))
-	container.LemonsqueezyHandler().RegisterRoutes(container.App())
 }
 
 // RegisterIntegration3CXRoutes registers routes for the /integration/3cx prefix
