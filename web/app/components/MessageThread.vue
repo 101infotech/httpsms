@@ -164,11 +164,11 @@ function threadAvatarInitial(thread: EntitiesMessageThread): string {
       <v-list-item
         v-for="thread in threadsStore.visibleThreads"
         :key="thread.id"
+        active-class="border-s-lg border-primary border-opacity-100"
         color="primary"
         rounded="xl"
         class="sg-thread-item mb-1"
         :to="{ name: 'threads-id', params: { id: thread.id } }"
-        :active="threadsStore.threadId === thread.id"
       >
         <template #prepend>
           <v-avatar
