@@ -189,8 +189,17 @@ const totalMessages = computed(() => {
   )
 })
 
-const checkoutURL = computed(() => {
-  const url = new URL(config.public.checkoutUrl as string)
+// Builds a checkout link for the given base URL. Returns '' when the base URL is
+// not configured or is invalid, so a missing build-time setting shows no link
+// instead of crashing the whole billing page.
+function buildCheckoutURL(base: string | undefined): string {
+  if (!base) return ''
+  let url: URL
+  try {
+    url = new URL(base)
+  } catch {
+    return ''
+  }
   const user = authStore.authUser
   if (user) {
     url.searchParams.append('checkout[custom][user_id]', user.id)
@@ -206,26 +215,15 @@ const checkoutURL = computed(() => {
     billingAccount.value?.subscription_name,
     promotion.now,
   )
-})
+}
 
-const enterpriseCheckoutURL = computed(() => {
-  const url = new URL(config.public.enterpriseCheckoutUrl as string)
-  const user = authStore.authUser
-  if (user) {
-    url.searchParams.append('checkout[custom][user_id]', user.id)
-    if (user.email) {
-      url.searchParams.append('checkout[email]', user.email)
-    }
-    if (user.displayName) {
-      url.searchParams.append('checkout[name]', user.displayName)
-    }
-  }
-  return getBlackFridayCheckoutUrl(
-    url,
-    billingAccount.value?.subscription_name,
-    promotion.now,
-  )
-})
+const checkoutURL = computed(() =>
+  buildCheckoutURL(config.public.checkoutUrl as string | undefined),
+)
+
+const enterpriseCheckoutURL = computed(() =>
+  buildCheckoutURL(config.public.enterpriseCheckoutUrl as string | undefined),
+)
 
 async function loadData() {
   await Promise.all([
