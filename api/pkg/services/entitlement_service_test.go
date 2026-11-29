@@ -2,7 +2,6 @@ package services
 
 import (
 	"context"
-	"strconv"
 	"testing"
 
 	"github.com/NdoleStudio/httpsms/pkg/entities"
@@ -44,41 +43,24 @@ func TestEntitlementService_CheckAdditional_DisabledAllowsWithoutLoadingUserOrCo
 	assert.Zero(t, countCalls)
 }
 
-func TestEntitlementService_CheckAdditional_UsesSubscriptionLimitForContactBatch(t *testing.T) {
+func TestEntitlementService_CheckAdditional_IsUnlimitedForEverySubscription(t *testing.T) {
 	tests := []struct {
 		name             string
 		subscriptionName entities.SubscriptionName
 		currentCount     int
 		additionalCount  int
-		allowed          bool
 	}{
 		{
-			name:             "free user can reach 200 contacts",
+			name:             "free user can add far more than the old 200 contact limit",
 			subscriptionName: entities.SubscriptionNameFree,
 			currentCount:     199,
-			additionalCount:  1,
-			allowed:          true,
+			additionalCount:  5000,
 		},
 		{
-			name:             "free user cannot exceed 200 contacts",
-			subscriptionName: entities.SubscriptionNameFree,
-			currentCount:     199,
-			additionalCount:  2,
-			allowed:          false,
-		},
-		{
-			name:             "pro user can reach 5000 contacts",
+			name:             "pro user can add far more than the old 5000 contact limit",
 			subscriptionName: entities.SubscriptionNameProMonthly,
 			currentCount:     4999,
-			additionalCount:  1,
-			allowed:          true,
-		},
-		{
-			name:             "pro user cannot exceed 5000 contacts",
-			subscriptionName: entities.SubscriptionNameProMonthly,
-			currentCount:     4999,
-			additionalCount:  2,
-			allowed:          false,
+			additionalCount:  50_000,
 		},
 	}
 
@@ -94,11 +76,26 @@ func TestEntitlementService_CheckAdditional_UsesSubscriptionLimitForContactBatch
 			})
 
 			require.NoError(t, err)
-			assert.Equal(t, test.allowed, result.Allowed)
-			if !test.allowed {
-				assert.Contains(t, result.Message, "more than ["+strconv.FormatUint(uint64(test.subscriptionName.Limit()), 10)+"]")
-				assert.Contains(t, result.Message, "Upgrade your plan")
+			assert.True(t, result.Allowed)
+			assert.Empty(t, result.Message)
+		})
+	}
+}
+
+func TestEntitlementService_CheckAdditional_EntityLimitsAreUnlimited(t *testing.T) {
+	for _, entityName := range []string{entities.EntityNameMessageSendSchedule, entities.EntityNamePhoneAPIKey} {
+		t.Run(entityName, func(t *testing.T) {
+			repository := &entitlementUserRepository{
+				user: &entities.User{SubscriptionName: entities.SubscriptionNameFree},
 			}
+			service := newEntitlementServiceForTest(true, repository)
+
+			result, err := service.CheckAdditional(context.Background(), "user-id", entityName, 10, func() (int, error) {
+				return 100, nil
+			})
+
+			require.NoError(t, err)
+			assert.True(t, result.Allowed)
 		})
 	}
 }

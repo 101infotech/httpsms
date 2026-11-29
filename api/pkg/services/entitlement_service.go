@@ -14,13 +14,13 @@ import (
 )
 
 // entityLimits maps entity name → subscription plan → max count.
-// A limit of 0 means unlimited. If a plan is not listed, it defaults to unlimited (0).
+// A limit of 0 means unlimited. Every entity is unlimited on this self-hosted instance.
 var entityLimits = map[string]map[entities.SubscriptionName]int{
 	entities.EntityNameMessageSendSchedule: {
-		entities.SubscriptionNameFree: 1,
+		entities.SubscriptionNameFree: 0,
 	},
 	entities.EntityNamePhoneAPIKey: {
-		entities.SubscriptionNameFree: 1,
+		entities.SubscriptionNameFree: 0,
 	},
 }
 

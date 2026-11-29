@@ -297,25 +297,6 @@ func TestContactHandler_Store_CreatesManyContactsFromObjectShape(t *testing.T) {
 	assert.Equal(t, "Bob", stored[0][1].Name)
 }
 
-func TestContactHandler_Store_RejectsBatchExceedingContactLimit(t *testing.T) {
-	repo := &contactHandlerFakeRepo{countResult: 199}
-	app := newContactHandlerTestAppWithEntitlements(repo, true, entities.SubscriptionNameFree)
-
-	body := `{"contacts":[
-		{"name":"Alice","phone_numbers":["+18005550199"]},
-		{"name":"Bob","phone_numbers":["+18005550100"]}
-	]}`
-	req := httptest.NewRequest(http.MethodPost, "/v1/contacts", bytes.NewBufferString(body))
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := app.Test(req, fiber.TestConfig{Timeout: time.Second})
-	require.NoError(t, err)
-	require.Equal(t, http.StatusPaymentRequired, resp.StatusCode)
-
-	stored, _, _, _ := repo.snapshot()
-	assert.Empty(t, stored)
-}
-
 func TestContactHandler_Store_DisabledEntitlementsDoNotLimitContacts(t *testing.T) {
 	repo := &contactHandlerFakeRepo{countResult: 200}
 	app := newContactHandlerTestAppWithEntitlements(repo, false, entities.SubscriptionNameFree)
@@ -397,23 +378,6 @@ func TestContactHandler_Upload_CSVSuccess(t *testing.T) {
 	for _, c := range stored[0] {
 		assert.Equal(t, contactHandlerTestUserID, c.UserID)
 	}
-}
-
-func TestContactHandler_Upload_RejectsBatchExceedingContactLimit(t *testing.T) {
-	repo := &contactHandlerFakeRepo{countResult: 199}
-	app := newContactHandlerTestAppWithEntitlements(repo, true, entities.SubscriptionNameFree)
-
-	csv := "Name,Emails,PhoneNumbers\nAlice,alice@example.com,+18005550199\nBob,,+18005550100\n"
-	body, contentType := buildContactCSVUpload(t, "contacts.csv", "text/csv", csv)
-	req := httptest.NewRequest(http.MethodPost, "/v1/contacts/upload", body)
-	req.Header.Set("Content-Type", contentType)
-
-	resp, err := app.Test(req, fiber.TestConfig{Timeout: time.Second})
-	require.NoError(t, err)
-	require.Equal(t, http.StatusPaymentRequired, resp.StatusCode)
-
-	stored, _, _, _ := repo.snapshot()
-	assert.Empty(t, stored)
 }
 
 func TestContactHandler_Upload_NonCSVFile_ReturnsUnprocessableEntity(t *testing.T) {

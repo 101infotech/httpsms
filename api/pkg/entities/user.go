@@ -1,6 +1,7 @@
 package entities
 
 import (
+	"math"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,24 +18,13 @@ func (id UserID) String() string {
 // SubscriptionName is the name of the subscription
 type SubscriptionName string
 
-// Limit returns the limit of a subscription
+// unlimitedMessages is the message limit used for every subscription.
+// This instance is self-hosted and does not restrict usage by plan.
+const unlimitedMessages uint = math.MaxUint32
+
+// Limit returns the message limit of a subscription. Every subscription is unlimited.
 func (subscription SubscriptionName) Limit() uint {
-	switch subscription {
-	case SubscriptionNameProMonthly, SubscriptionNameProYearly, SubscriptionNameProLifetime:
-		return 5000
-	case SubscriptionNameUltraMonthly, SubscriptionNameUltraYearly:
-		return 10_000
-	case SubscriptionName20KMonthly, SubscriptionName20KYearly:
-		return 20_000
-	case SubscriptionName50KMonthly:
-		return 50_000
-	case SubscriptionName100KMonthly:
-		return 100_000
-	case SubscriptionName200KMonthly:
-		return 200_000
-	default:
-		return 200
-	}
+	return unlimitedMessages
 }
 
 // SubscriptionNameFree represents a free subscription

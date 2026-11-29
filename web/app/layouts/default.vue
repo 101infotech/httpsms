@@ -66,7 +66,6 @@ function startPoller() {
 
 <template>
   <v-app>
-    <BlackFridayBanner />
     <AppNav v-if="authStore.authUser" />
     <v-navigation-drawer
       v-if="lgAndUp && hasDrawer"
