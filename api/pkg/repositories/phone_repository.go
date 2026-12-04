@@ -22,6 +22,12 @@ type PhoneRepository interface {
 	// LoadByID a phone by ID
 	LoadByID(ctx context.Context, userID entities.UserID, phoneID uuid.UUID) (*entities.Phone, error)
 
+	// LoadByIDs loads phones by their IDs
+	LoadByIDs(ctx context.Context, userID entities.UserID, phoneIDs []string) (*[]entities.Phone, error)
+
+	// Rename updates the phone number and all references to it in a single transaction
+	Rename(ctx context.Context, userID entities.UserID, phoneID uuid.UUID, oldNumber string, newNumber string) error
+
 	// Delete an entities.Phone
 	Delete(ctx context.Context, userID entities.UserID, phoneID uuid.UUID) error
 

@@ -36,6 +36,45 @@ func TestMessageStatusUpdatesPreserveConcurrentSendAttemptCounts(t *testing.T) {
 	assert.NotContains(t, update.query, `"send_attempt_count"=`, "a stale status snapshot must not reset an atomic attempt increment")
 }
 
+func TestGetBulkMessageMessagesScopesToUserCampaignAndStatus(t *testing.T) {
+	pool := &messageThreadTestConnPool{}
+	db, err := gorm.Open(postgres.New(postgres.Config{Conn: pool}), &gorm.Config{
+		DisableAutomaticPing: true,
+		DryRun:               true,
+	})
+	require.NoError(t, err)
+
+	var query string
+	var args []any
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("capture-bulk", func(db *gorm.DB) {
+		query = db.Statement.SQL.String()
+		args = db.Statement.Vars
+	}))
+
+	logger := &messageThreadTestLogger{}
+	repository := NewGormMessageRepository(logger, telemetry.NewOtelLogger("test", logger), db)
+
+	_, err = repository.GetBulkMessageMessages(
+		context.Background(),
+		entities.UserID("user-id"),
+		"bulk-compose-1",
+		[]entities.MessageStatus{entities.MessageStatusFailed},
+		5,
+		10,
+	)
+	require.NoError(t, err)
+
+	assert.Contains(t, query, "user_id = $1")
+	assert.Contains(t, query, "request_id = $2")
+	assert.Contains(t, query, "request_id LIKE")
+	assert.Contains(t, query, "status IN")
+	assert.Contains(t, query, "ORDER BY created_at DESC")
+	assert.Contains(t, query, "LIMIT")
+	assert.Contains(t, query, "OFFSET")
+	assert.Equal(t, entities.UserID("user-id"), args[0])
+	assert.Equal(t, "bulk-compose-1", args[1])
+}
+
 func TestMessageSendAttemptIncrementOnlyUpdatesItsOwnedColumn(t *testing.T) {
 	pool := &messageThreadTestConnPool{}
 	db, err := gorm.Open(postgres.New(postgres.Config{Conn: pool, WithoutReturning: true}), &gorm.Config{DisableAutomaticPing: true})

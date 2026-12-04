@@ -89,7 +89,9 @@ class MainActivity : AppCompatActivity() {
         Timber.d( "on activity resume")
         redirectToLogin()
         refreshToken(this)
-        viewModel.updateState(this, getString(R.string.app_version, BuildConfig.VERSION_NAME))
+        val appVersion = getString(R.string.app_version, BuildConfig.VERSION_NAME)
+        viewModel.updateState(this, appVersion)
+        viewModel.syncPhoneNumbers(this, appVersion)
     }
 
     private fun requestPermissions(context:Context) {

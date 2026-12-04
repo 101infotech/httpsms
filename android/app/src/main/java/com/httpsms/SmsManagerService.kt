@@ -40,8 +40,8 @@ class SmsManagerService {
         }
     }
 
-    fun messageParts(context: Context, content: String): ArrayList<String> {
-        return getSmsManager(context).divideMessage(content)
+    fun messageParts(context: Context, content: String, sim: String): ArrayList<String> {
+        return getSmsManager(context, sim).divideMessage(content)
     }
 
     fun sendMultipartMessage(context: Context, contact: String, parts: ArrayList<String>, sim: String, sendIntents: ArrayList<PendingIntent>, deliveryIntents: ArrayList<PendingIntent>) {
@@ -101,12 +101,33 @@ class SmsManagerService {
         val infoList = localSubscriptionManager.activeSubscriptionInfoList
         Timber.d("active subscription info size: [${infoList?.size ?: 0}]")
 
-        val subscriptionId = if (sim == Constants.SIM1 && !infoList.isNullOrEmpty()) {
-            infoList[0].subscriptionId
-        } else if (sim == Constants.SIM2 && (infoList?.size ?: 0) > 1) {
-            infoList!![1].subscriptionId
-        } else{
-            SubscriptionManager.getDefaultSmsSubscriptionId()
+        val slotIndex = when (sim) {
+            Constants.SIM1 -> 0
+            Constants.SIM2 -> 1
+            else -> -1
+        }
+
+        var subscriptionId = SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        if (slotIndex >= 0) {
+            val bySlot = localSubscriptionManager.getActiveSubscriptionInfoForSimSlotIndex(slotIndex)
+            if (bySlot != null) {
+                subscriptionId = bySlot.subscriptionId
+                Timber.d("resolved [$sim] to subscription [$subscriptionId] in slot [$slotIndex]")
+            }
+        }
+
+        // Fall back to the previous list-order behaviour when the slot lookup
+        // is unavailable (for example an eSIM or a single SIM in slot 2).
+        if (subscriptionId == SubscriptionManager.INVALID_SUBSCRIPTION_ID &&
+            slotIndex >= 0 &&
+            slotIndex < (infoList?.size ?: 0)
+        ) {
+            subscriptionId = infoList!![slotIndex].subscriptionId
+            Timber.d("fell back to subscription [$subscriptionId] at list index [$slotIndex] for [$sim]")
+        }
+
+        if (subscriptionId == SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+            subscriptionId = SubscriptionManager.getDefaultSmsSubscriptionId()
         }
 
         if (subscriptionId == SubscriptionManager.INVALID_SUBSCRIPTION_ID) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"gorm.io/gorm/clause"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/NdoleStudio/stacktrace"
 	"github.com/cockroachdb/cockroach-go/v2/crdb/crdbgorm"
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 	"gorm.io/gorm"
 )
 
@@ -33,6 +35,123 @@ func NewGormMessageRepository(
 		tracer: tracer,
 		db:     db,
 	}
+}
+
+// GetBulkMessages fetches a page of bulk message summaries for a user
+func (repository *gormMessageRepository) GetBulkMessages(ctx context.Context, userID entities.UserID, skip int, limit int) ([]*entities.BulkMessage, error) {
+	ctx, span := repository.tracer.Start(ctx)
+	defer span.End()
+
+	orders := make([]*entities.BulkMessage, 0)
+	err := repository.db.WithContext(ctx).Raw(`
+		SELECT
+			request_id,
+			COUNT(*) as total,
+			COUNT(*) FILTER (WHERE status = 'scheduled') as scheduled_count,
+			COUNT(*) FILTER (WHERE status = 'pending') as pending_count,
+			COUNT(*) FILTER (WHERE status = 'failed') as failed_count,
+			COUNT(*) FILTER (WHERE status = 'expired') as expired_count,
+			COUNT(*) FILTER (WHERE status = 'sent') as sent_count,
+			COUNT(*) FILTER (WHERE status = 'delivered') as delivered_count,
+			MIN(created_at) as created_at
+		FROM messages
+		WHERE user_id = ? AND request_id LIKE 'bulk-%'
+		GROUP BY request_id
+		ORDER BY MIN(created_at) DESC
+		LIMIT ? OFFSET ?
+	`, userID, limit, skip).Scan(&orders).Error
+	if err != nil {
+		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot fetch bulk message orders for user [%s]", userID))
+	}
+
+	return orders, nil
+}
+
+// GetBulkMessage fetches a single bulk message summary for a user
+func (repository *gormMessageRepository) GetBulkMessage(ctx context.Context, userID entities.UserID, requestID string) (*entities.BulkMessage, error) {
+	ctx, span := repository.tracer.Start(ctx)
+	defer span.End()
+
+	bulkMessage := new(entities.BulkMessage)
+	result := repository.db.WithContext(ctx).Raw(`
+		SELECT
+			request_id,
+			COUNT(*) as total,
+			COUNT(*) FILTER (WHERE status = 'scheduled') as scheduled_count,
+			COUNT(*) FILTER (WHERE status = 'pending') as pending_count,
+			COUNT(*) FILTER (WHERE status = 'failed') as failed_count,
+			COUNT(*) FILTER (WHERE status = 'expired') as expired_count,
+			COUNT(*) FILTER (WHERE status = 'sent') as sent_count,
+			COUNT(*) FILTER (WHERE status = 'delivered') as delivered_count,
+			MIN(created_at) as created_at
+		FROM messages
+		WHERE user_id = ? AND request_id = ? AND request_id LIKE 'bulk-%'
+		GROUP BY request_id
+	`, userID, requestID).Scan(bulkMessage)
+	if result.Error != nil {
+		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(result.Error, "cannot fetch bulk message order [%s] for user [%s]", requestID, userID))
+	}
+
+	if result.RowsAffected == 0 || bulkMessage.RequestID == "" {
+		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.NewErrorWithCodef(ErrCodeNotFound, "bulk message order [%s] for user [%s] does not exist", requestID, userID))
+	}
+
+	return bulkMessage, nil
+}
+
+// GetBulkMessageMessages fetches the messages of a bulk message campaign for a user
+func (repository *gormMessageRepository) GetBulkMessageMessages(ctx context.Context, userID entities.UserID, requestID string, statuses []entities.MessageStatus, skip int, limit int) ([]*entities.Message, error) {
+	ctx, span := repository.tracer.Start(ctx)
+	defer span.End()
+
+	query := repository.db.WithContext(ctx).
+		Where("user_id = ?", userID).
+		Where("request_id = ?", requestID).
+		Where("request_id LIKE 'bulk-%'")
+
+	if len(statuses) > 0 {
+		query = query.Where("status IN ?", statuses)
+	}
+
+	messages := make([]*entities.Message, 0, limit)
+	if err := query.Order("created_at DESC").Limit(limit).Offset(skip).Find(&messages).Error; err != nil {
+		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot fetch messages of bulk message order [%s] for user [%s]", requestID, userID))
+	}
+
+	return messages, nil
+}
+
+// ResendBulkMessages re-queues the failed or expired messages of a bulk message campaign for a user
+func (repository *gormMessageRepository) ResendBulkMessages(ctx context.Context, userID entities.UserID, requestID string, statuses []entities.MessageStatus, limit int) ([]*entities.Message, error) {
+	ctx, span := repository.tracer.Start(ctx)
+	defer span.End()
+
+	statusValues := make([]string, len(statuses))
+	for index, status := range statuses {
+		statusValues[index] = string(status)
+	}
+
+	now := time.Now().UTC()
+	messages := make([]*entities.Message, 0, limit)
+	err := repository.db.WithContext(ctx).Raw(`
+		UPDATE messages
+		SET send_attempt_count = 0,
+			failure_reason = NULL,
+			status = ?,
+			updated_at = ?
+		WHERE id IN (
+			SELECT id FROM messages
+			WHERE user_id = ? AND request_id = ? AND status = ANY(?)
+			ORDER BY created_at ASC
+			LIMIT ?
+		)
+		RETURNING *
+	`, entities.MessageStatusPending, now, userID, requestID, pq.Array(statusValues), limit).Scan(&messages).Error
+	if err != nil {
+		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot requeue messages of bulk message order [%s] for user [%s]", requestID, userID))
+	}
+
+	return messages, nil
 }
 
 func (repository *gormMessageRepository) DeleteAllForUser(ctx context.Context, userID entities.UserID) error {
@@ -167,36 +286,6 @@ func (repository *gormMessageRepository) Search(ctx context.Context, userID enti
 	}
 
 	return messages, nil
-}
-
-// GetBulkMessages fetches the last bulk message summaries for a user
-func (repository *gormMessageRepository) GetBulkMessages(ctx context.Context, userID entities.UserID, limit int) ([]*entities.BulkMessage, error) {
-	ctx, span := repository.tracer.Start(ctx)
-	defer span.End()
-
-	orders := make([]*entities.BulkMessage, 0)
-	err := repository.db.WithContext(ctx).Raw(`
-		SELECT
-			request_id,
-			COUNT(*) as total,
-			COUNT(*) FILTER (WHERE status = 'scheduled') as scheduled_count,
-			COUNT(*) FILTER (WHERE status = 'pending') as pending_count,
-			COUNT(*) FILTER (WHERE status = 'failed') as failed_count,
-			COUNT(*) FILTER (WHERE status = 'expired') as expired_count,
-			COUNT(*) FILTER (WHERE status = 'sent') as sent_count,
-			COUNT(*) FILTER (WHERE status = 'delivered') as delivered_count,
-			MIN(created_at) as created_at
-		FROM messages
-		WHERE user_id = ? AND request_id LIKE 'bulk-%'
-		GROUP BY request_id
-		ORDER BY MIN(created_at) DESC
-		LIMIT ?
-	`, userID, limit).Scan(&orders).Error
-	if err != nil {
-		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot fetch bulk message orders for user [%s]", userID))
-	}
-
-	return orders, nil
 }
 
 // Store a new entities.Message

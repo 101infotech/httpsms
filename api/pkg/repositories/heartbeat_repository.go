@@ -19,4 +19,7 @@ type HeartbeatRepository interface {
 
 	// DeleteAllForUser deletes all entities.Heartbeat for a user
 	DeleteAllForUser(ctx context.Context, userID entities.UserID) error
+
+	// UpdateOwner updates the owner of all heartbeats for a user
+	UpdateOwner(ctx context.Context, userID entities.UserID, oldNumber string, newNumber string) error
 }

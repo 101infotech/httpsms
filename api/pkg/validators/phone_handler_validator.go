@@ -21,6 +21,7 @@ type PhoneHandlerValidator struct {
 	logger          telemetry.Logger
 	tracer          telemetry.Tracer
 	scheduleService *services.MessageSendScheduleService
+	phoneService    *services.PhoneService
 }
 
 // NewPhoneHandlerValidator creates a new handlers.PhoneHandler validator
@@ -28,11 +29,13 @@ func NewPhoneHandlerValidator(
 	logger telemetry.Logger,
 	tracer telemetry.Tracer,
 	scheduleService *services.MessageSendScheduleService,
+	phoneService *services.PhoneService,
 ) (v *PhoneHandlerValidator) {
 	return &PhoneHandlerValidator{
 		logger:          logger.WithService(fmt.Sprintf("%T", v)),
 		tracer:          tracer,
 		scheduleService: scheduleService,
+		phoneService:    phoneService,
 	}
 }
 
@@ -118,6 +121,35 @@ func (validator *PhoneHandlerValidator) ValidateUpsert(ctx context.Context, user
 		if _, err := validator.scheduleService.Load(ctx, userID, scheduleID); err != nil {
 			result.Add("message_send_schedule_id", "The message_send_schedule_id does not belong to the authenticated user or does not exist")
 		}
+	}
+
+	return result
+}
+
+// ValidatePhoneNumber validates requests.PhoneNumberUpdate
+func (validator *PhoneHandlerValidator) ValidatePhoneNumber(ctx context.Context, userID entities.UserID, request requests.PhoneNumberUpdate) url.Values {
+	v := govalidator.New(govalidator.Options{
+		Data: &request,
+		Rules: govalidator.MapData{
+			"phoneID": []string{
+				"required",
+				"uuid",
+			},
+			"phone_number": []string{
+				"required",
+				phoneNumberRule,
+			},
+		},
+	})
+
+	result := v.ValidateStruct()
+	if len(result) > 0 || validator.phoneService == nil {
+		return result
+	}
+
+	existing, err := validator.phoneService.Load(ctx, userID, request.PhoneNumber)
+	if err == nil && existing.ID != request.PhoneIDUuid() {
+		result.Add("phone_number", "The phone_number has already been taken")
 	}
 
 	return result

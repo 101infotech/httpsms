@@ -176,6 +176,16 @@ func (message *Message) Failed(timestamp time.Time, errorMessage string) *Messag
 	return message
 }
 
+// Retrying registers a message as pending so the send pipeline can retry it
+func (message *Message) Retrying(timestamp time.Time) *Message {
+	message.Status = MessageStatusPending
+	message.FailureReason = nil
+	message.FailedAt = nil
+	message.CanBePolled = false
+	message.updateOrderTimestamp(timestamp)
+	return message
+}
+
 // Delivered registers a message as delivered
 func (message *Message) Delivered(timestamp time.Time) *Message {
 	message.DeliveredAt = &timestamp

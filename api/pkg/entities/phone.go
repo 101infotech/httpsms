@@ -20,6 +20,9 @@ type Phone struct {
 	SIM                   SIM        `json:"sim" gorm:"default:SIM1"`
 	MessageSendScheduleID *uuid.UUID `json:"message_send_schedule_id" gorm:"type:uuid" example:"32343a19-da5e-4b1b-a767-3298a73703cb" validate:"optional"`
 
+	// PreviousPhoneNumber is the number this phone had before its most recent rename.
+	PreviousPhoneNumber *string `json:"previous_phone_number" example:"+18005550199" validate:"optional"`
+
 	// MaxSendAttempts determines how many times to retry sending an SMS message
 	MaxSendAttempts uint `json:"max_send_attempts" example:"2"`
 

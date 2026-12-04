@@ -747,6 +747,7 @@ func (container *Container) PhoneHandlerValidator() (validator *validators.Phone
 		container.Logger(),
 		container.Tracer(),
 		container.MessageSendScheduleService(),
+		container.PhoneService(),
 	)
 }
 
@@ -1093,6 +1094,8 @@ func (container *Container) PhoneService() (service *services.PhoneService) {
 		container.Logger(),
 		container.Tracer(),
 		container.PhoneRepository(),
+		container.HeartbeatRepository(),
+		container.HeartbeatMonitorRepository(),
 		container.EventDispatcher(),
 	)
 }

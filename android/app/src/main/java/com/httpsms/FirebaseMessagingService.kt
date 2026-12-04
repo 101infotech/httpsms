@@ -71,8 +71,11 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
                     phoneNumbers.add(Settings.getSIM2PhoneNumber(applicationContext))
                 }
 
-                HttpSmsApiService.create(applicationContext).storeHeartbeat(phoneNumbers.toTypedArray(), Settings.isCharging(applicationContext))
+                val isStored = HttpSmsApiService.create(applicationContext).storeHeartbeat(phoneNumbers.toTypedArray(), Settings.isCharging(applicationContext))
                 Settings.setHeartbeatTimestampAsync(applicationContext, System.currentTimeMillis())
+                if (isStored) {
+                    PhoneNumberSync.sync(applicationContext)
+                }
             } catch (exception: Exception) {
                 Timber.e(exception)
             }
@@ -424,7 +427,7 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
             }
 
             return try {
-                val parts = SmsManagerService().messageParts(context, messageBody)
+                val parts = SmsManagerService().messageParts(context, messageBody, message.sim)
                 Timber.d("message with ID [${message.id}] has [${parts.size}] parts")
                 parts
             } catch (e: Exception) {

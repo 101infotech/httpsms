@@ -5,6 +5,7 @@ import {
   mdiArrowLeft,
   mdiMicrosoftExcel,
   mdiOpenInNew,
+  mdiRefresh,
   mdiSendCheck,
   mdiTextBoxOutline,
 } from '@mdi/js'
@@ -17,6 +18,7 @@ import type {
 } from '~~/shared/types/api'
 import { ErrorMessages } from '~/utils/errors'
 import { getApiErrorMessage, toApiError } from '~/utils/api-error'
+import { campaignFailedCount, cleanCampaignName } from '~/utils/campaign'
 import capitalize from '~/utils/capitalize'
 
 definePageMeta({
@@ -28,8 +30,8 @@ useHead({
 })
 
 const BULK_SEND_CHUNK_SIZE = 1000
+const CAMPAIGN_PAGE_SIZE = 20
 
-const router = useRouter()
 const { mdAndUp } = useVDisplay()
 const authStore = useAuthStore()
 const notificationsStore = useNotificationsStore()
@@ -42,9 +44,15 @@ const tab = ref<'compose' | 'upload'>('compose')
 const formFile = ref<File | null>(null)
 const loading = ref(true)
 const loadingHistory = ref(true)
+const loadingMoreCampaigns = ref(false)
 const errorTitle = ref('')
 const errorMessages = ref(new ErrorMessages())
-const bulkOrders = ref<EntitiesBulkMessage[]>([])
+const campaigns = ref<EntitiesBulkMessage[]>([])
+const hasMoreCampaigns = ref(false)
+const resendCampaign = ref<EntitiesBulkMessage | null>(null)
+const resendDialog = ref(false)
+const resending = ref(false)
+let campaignSkip = 0
 
 const composeFrom = ref('')
 const selectedGroups = ref<string[]>([])
@@ -58,6 +66,10 @@ const confirmSendDialog = ref(false)
 const lastRequestId = ref('')
 
 let resolveGroupsGeneration = 0
+
+const resendOpenCount = computed(() =>
+  resendCampaign.value ? campaignFailedCount(resendCampaign.value) : 0,
+)
 
 const phoneItems = computed(() =>
   phonesStore.phones.map((phone: EntitiesPhone) => ({
@@ -331,35 +343,86 @@ function parseErrors(error: unknown): ErrorMessages {
   return bag
 }
 
-function cleanName(requestId: string): string {
-  if (requestId.startsWith('bulk-csv-'))
-    return requestId.replace(/^bulk-csv-/, '') + '.csv'
-  if (requestId.startsWith('bulk-xls-'))
-    return requestId.replace(/^bulk-xls-/, '') + '.xlsx'
-  if (requestId.startsWith('bulk-compose-')) return 'Composed message'
-  const newFormatMatch = requestId.match(/^bulk-[0-9A-Za-z]+-(.+)$/)
-  if (newFormatMatch?.[1]) return newFormatMatch[1]
-  return requestId.replace(/^bulk-/, '')
-}
+async function fetchCampaigns(reset = true) {
+  if (reset) {
+    loadingHistory.value = true
+    campaignSkip = 0
+  } else {
+    loadingMoreCampaigns.value = true
+  }
 
-async function fetchBulkOrders() {
-  loadingHistory.value = true
   try {
     const api = useApi()
     const response = await api<{ data: EntitiesBulkMessage[] }>(
       '/v1/bulk-messages',
       {
         method: 'GET',
+        params: {
+          skip: reset ? 0 : campaignSkip,
+          limit: CAMPAIGN_PAGE_SIZE,
+        },
       },
     )
-    bulkOrders.value = response.data ?? []
+    const page = response.data ?? []
+    campaigns.value = reset ? page : [...campaigns.value, ...page]
+    campaignSkip = (reset ? 0 : campaignSkip) + page.length
+    hasMoreCampaigns.value = page.length === CAMPAIGN_PAGE_SIZE
   } catch {
     notificationsStore.addNotification({
-      message: 'Error while fetching bulk messages history',
+      message: 'Error while fetching campaigns',
       type: 'error',
     })
   } finally {
     loadingHistory.value = false
+    loadingMoreCampaigns.value = false
+  }
+}
+
+async function loadMoreCampaigns() {
+  if (
+    loadingMoreCampaigns.value ||
+    loadingHistory.value ||
+    !hasMoreCampaigns.value
+  )
+    return
+  await fetchCampaigns(false)
+}
+
+function openResendCampaign(campaign: EntitiesBulkMessage) {
+  resendCampaign.value = campaign
+  resendDialog.value = true
+}
+
+async function confirmResendCampaign() {
+  if (!resendCampaign.value || resending.value) return
+
+  resending.value = true
+  try {
+    const api = useApi()
+    const response = await api<{
+      data: { requeued: number }
+      message: string
+    }>(
+      `/v1/bulk-messages/${encodeURIComponent(resendCampaign.value.request_id)}/resend`,
+      {
+        method: 'POST',
+        body: { statuses: ['failed', 'expired'] },
+      },
+    )
+    notificationsStore.addNotification({
+      message: response.message,
+      type: 'success',
+    })
+    resendDialog.value = false
+    resendCampaign.value = null
+    await fetchCampaigns(true)
+  } catch (error: unknown) {
+    notificationsStore.addNotification({
+      message: getApiErrorMessage(error, 'Error while resending messages'),
+      type: 'error',
+    })
+  } finally {
+    resending.value = false
   }
 }
 
@@ -382,7 +445,7 @@ async function sendBulkMessages() {
     })
     loading.value = false
     formFile.value = null
-    fetchBulkOrders()
+    await fetchCampaigns(true)
   } catch (error: unknown) {
     errorTitle.value = capitalize(
       toApiError(error).data?.message ?? 'Error while sending bulk messages',
@@ -404,7 +467,7 @@ onMounted(async () => {
     contactsStore.loadGroups(),
   ])
   loading.value = false
-  fetchBulkOrders()
+  await fetchCampaigns(true)
 })
 </script>
 
@@ -633,12 +696,9 @@ onMounted(async () => {
                         variant="text"
                         color="primary"
                         :append-icon="mdiOpenInNew"
-                        :to="{
-                          path: '/search-messages',
-                          query: { query: lastRequestId },
-                        }"
+                        :to="`/bulk-messages/${encodeURIComponent(lastRequestId)}`"
                       >
-                        View in Search
+                        View campaign
                       </VBtn>
                       <VSpacer />
                       <VBtn
@@ -716,55 +776,112 @@ onMounted(async () => {
         </VRow>
         <VRow class="mt-8">
           <VCol cols="12" md="10" offset-md="1" xxl="8" offset-xxl="2">
-            <h4 class="text-headline-large mb-3">Bulk Message History</h4>
-            <p class="text-medium-emphasis">
-              Your 10 most recent bulk SMS uploads are shown below, including a
-              delivery status breakdown for each batch. Click on a row to see
-              individual messages on the search page.
-            </p>
+            <div class="d-flex flex-wrap align-end justify-space-between mb-3">
+              <div>
+                <h4 class="text-headline-large mb-1">Campaigns</h4>
+                <p class="text-medium-emphasis mb-0">
+                  Every bulk send is tracked as a campaign. Open one to see its
+                  delivery breakdown and resend anything that failed.
+                </p>
+              </div>
+              <VBtn
+                variant="text"
+                color="primary"
+                :prepend-icon="mdiRefresh"
+                :loading="loadingHistory"
+                :disabled="loadingHistory"
+                @click="fetchCampaigns(true)"
+              >
+                Refresh
+              </VBtn>
+            </div>
+
             <VProgressLinear
-              v-if="loadingHistory"
+              v-if="loadingHistory && campaigns.length === 0"
               color="primary"
               indeterminate
               class="mb-4"
             />
-            <VTable v-else density="comfortable">
-              <thead>
-                <tr class="text-uppercase text-medium-emphasis">
-                  <th class="text-left">Name</th>
-                  <th class="text-center">Created At</th>
-                  <th class="text-center">Total</th>
-                  <th class="text-center">Pending</th>
-                  <th class="text-center">Scheduled</th>
-                  <th class="text-center">Sent</th>
-                  <th class="text-center">Delivered</th>
-                  <th class="text-center">Failed</th>
-                  <th class="text-center">Expired</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-for="order in bulkOrders"
-                  :key="order.request_id"
-                  class="clickable-row"
-                  @click="
-                    router.push(`/search-messages?query=${order.request_id}`)
-                  "
-                >
-                  <td class="text-left">{{ cleanName(order.request_id) }}</td>
-                  <td class="text-center">
-                    {{ formatTimestamp(order.created_at) }}
-                  </td>
-                  <td class="text-center">{{ order.total }}</td>
-                  <td class="text-center">{{ order.pending_count }}</td>
-                  <td class="text-center">{{ order.scheduled_count }}</td>
-                  <td class="text-center">{{ order.sent_count }}</td>
-                  <td class="text-center">{{ order.delivered_count }}</td>
-                  <td class="text-center">{{ order.failed_count }}</td>
-                  <td class="text-center">{{ order.expired_count }}</td>
-                </tr>
-              </tbody>
-            </VTable>
+
+            <div
+              v-else-if="campaigns.length === 0"
+              class="sg-empty text-center py-12"
+            >
+              <div class="sg-empty__badge">
+                <img
+                  src="/img/saubhagya-mark.png"
+                  alt=""
+                  width="72"
+                  height="72"
+                />
+              </div>
+              <h3 class="text-headline-medium mt-6 mb-2">No campaigns yet</h3>
+              <p class="text-medium-emphasis mt-0 mb-0">
+                Send a bulk message above and it will show up here.
+              </p>
+            </div>
+
+            <div v-else class="d-flex flex-column" style="gap: 16px">
+              <VCard
+                v-for="campaign in campaigns"
+                :key="campaign.request_id"
+                class="sg-card campaign-card"
+                rounded="xl"
+                variant="flat"
+              >
+                <VCardText>
+                  <div
+                    class="d-flex flex-wrap align-start justify-space-between"
+                    style="gap: 16px"
+                  >
+                    <div class="flex-grow-1" style="min-width: 220px">
+                      <div class="text-title-large font-weight-bold">
+                        {{ cleanCampaignName(campaign.request_id) }}
+                      </div>
+                      <div class="text-body-medium text-medium-emphasis">
+                        Created {{ formatTimestamp(campaign.created_at) }} ·
+                        {{ campaign.total }} messages
+                      </div>
+                    </div>
+                    <div class="d-flex flex-wrap ga-2">
+                      <VBtn
+                        color="primary"
+                        variant="tonal"
+                        rounded="pill"
+                        :to="`/bulk-messages/${encodeURIComponent(campaign.request_id)}`"
+                      >
+                        View
+                      </VBtn>
+                      <VBtn
+                        v-if="campaignFailedCount(campaign) > 0"
+                        color="error"
+                        variant="tonal"
+                        rounded="pill"
+                        :prepend-icon="mdiRefresh"
+                        @click="openResendCampaign(campaign)"
+                      >
+                        Resend failed ({{ campaignFailedCount(campaign) }})
+                      </VBtn>
+                    </div>
+                  </div>
+
+                  <CampaignProgress class="mt-4" :campaign="campaign" />
+                </VCardText>
+              </VCard>
+            </div>
+
+            <div v-if="hasMoreCampaigns" class="text-center mt-6">
+              <VBtn
+                color="primary"
+                variant="tonal"
+                rounded="pill"
+                :loading="loadingMoreCampaigns"
+                :disabled="loadingMoreCampaigns"
+                @click="loadMoreCampaigns"
+              >
+                Load more
+              </VBtn>
+            </div>
           </VCol>
         </VRow>
       </VContainer>
@@ -803,15 +920,51 @@ onMounted(async () => {
         </VCardActions>
       </VCard>
     </VDialog>
+
+    <VDialog v-model="resendDialog" max-width="480" opacity="0.9">
+      <VCard>
+        <VCardTitle>Resend failed messages?</VCardTitle>
+        <VCardText class="text-medium-emphasis">
+          Queue
+          <strong>{{ resendOpenCount }} failed or expired messages</strong>
+          from
+          <strong v-if="resendCampaign">{{
+            cleanCampaignName(resendCampaign.request_id)
+          }}</strong>
+          again? They go back through your phone's send rate limit and schedule.
+        </VCardText>
+        <VCardActions class="pb-4">
+          <VBtn
+            color="error"
+            variant="flat"
+            :prepend-icon="mdiRefresh"
+            :loading="resending"
+            :disabled="resending"
+            @click="confirmResendCampaign"
+          >
+            Resend messages
+          </VBtn>
+          <VSpacer />
+          <VBtn
+            color="warning"
+            variant="text"
+            :disabled="resending"
+            @click="resendDialog = false"
+          >
+            Cancel
+          </VBtn>
+        </VCardActions>
+      </VCard>
+    </VDialog>
   </VContainer>
 </template>
 
 <style scoped>
-.clickable-row {
-  cursor: pointer;
+.campaign-card {
+  transition: box-shadow 0.15s ease;
 }
 
-.clickable-row:hover {
-  background-color: rgb(0 0 0 / 4%);
+.campaign-card:hover {
+  box-shadow: var(--sg-shadow);
 }
 </style>

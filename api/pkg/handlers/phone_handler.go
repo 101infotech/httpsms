@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
+	"net/url"
 
 	"github.com/NdoleStudio/httpsms/pkg/repositories"
 	"github.com/NdoleStudio/httpsms/pkg/requests"
@@ -42,11 +44,13 @@ func NewPhoneHandler(
 func (h *PhoneHandler) RegisterRoutes(router fiber.Router, middlewares ...fiber.Handler) {
 	h.register(router, fiber.MethodGet, "/v1/phones", middlewares, h.Index)
 	h.register(router, fiber.MethodPut, "/v1/phones", middlewares, h.Upsert)
+	h.register(router, fiber.MethodPut, "/v1/phones/:phoneID/phone-number", middlewares, h.UpdatePhoneNumber)
 	h.register(router, fiber.MethodDelete, "/v1/phones/:phoneID", middlewares, h.Delete)
 }
 
 // RegisterPhoneAPIKeyRoutes registers the routes for the PhoneHandler
 func (h *PhoneHandler) RegisterPhoneAPIKeyRoutes(router fiber.Router, middlewares ...fiber.Handler) {
+	h.register(router, fiber.MethodGet, "/v1/phones/me", middlewares, h.Me)
 	h.register(router, fiber.MethodPut, "/v1/phones/fcm-token", middlewares, h.UpsertFCMToken)
 }
 
@@ -130,6 +134,83 @@ func (h *PhoneHandler) Upsert(c fiber.Ctx) error {
 	}
 
 	return h.responseOK(c, "phone updated successfully", phone)
+}
+
+// UpdatePhoneNumber updates the phone number of a phone
+// @Summary      Update the phone number of a phone
+// @Description  Updates a phone number and moves all messages, threads and heartbeats to the new number.
+// @Security	 ApiKeyAuth
+// @Tags         Phones
+// @Accept       json
+// @Produce      json
+// @Param 		 phoneID 	path		string 							true 	"ID of the phone"	default(32343a19-da5e-4b1b-a767-3298a73703ca)
+// @Param        payload   	body 		requests.PhoneNumberUpdate  	true 	"Payload of the new phone number."
+// @Success      200 		{object}	responses.PhoneResponse
+// @Failure      400		{object}	responses.BadRequest
+// @Failure 	 401    	{object}	responses.Unauthorized
+// @Failure      404		{object}	responses.NotFound
+// @Failure      422		{object}	responses.UnprocessableEntity
+// @Failure      500		{object}	responses.InternalServerError
+// @Router       /phones/{phoneID}/phone-number [put]
+func (h *PhoneHandler) UpdatePhoneNumber(c fiber.Ctx) error {
+	ctx, span := h.tracer.StartFromFiberCtx(c)
+	defer span.End()
+
+	ctxLogger := h.tracer.CtxLogger(h.logger, span)
+
+	var request requests.PhoneNumberUpdate
+	if err := c.Bind().Body(&request); err != nil {
+		ctxLogger.Warn(stacktrace.Propagatef(err, "cannot marshall params [%s] into %T", c.OriginalURL(), request))
+		return h.responseBadRequest(c, err)
+	}
+
+	request.PhoneID = c.Params("phoneID")
+	if errors := h.validator.ValidatePhoneNumber(ctx, h.userIDFomContext(c), request.Sanitize()); len(errors) != 0 {
+		ctxLogger.Warn(stacktrace.NewErrorf("validation errors [%s], while updating phone number [%+#v]", spew.Sdump(errors), request))
+		return h.responseUnprocessableEntity(c, errors, "validation errors while updating phone number")
+	}
+
+	phone, err := h.service.UpdatePhoneNumber(ctx, request.ToPhoneNumberUpdateParams(h.userFromContext(c), c.OriginalURL()))
+	if errors.Is(err, services.ErrPhoneNumberAlreadyExists) {
+		return h.responseUnprocessableEntity(c, url.Values{
+			"phone_number": []string{"The phone_number has already been taken"},
+		}, "validation errors while updating phone number")
+	}
+	if stacktrace.GetCode(err) == repositories.ErrCodeNotFound {
+		return h.responseNotFound(c, fmt.Sprintf("cannot find phone with ID [%s]", request.PhoneID))
+	}
+	if err != nil {
+		ctxLogger.Error(stacktrace.Propagatef(err, "cannot update phone number with params [%+#v]", request))
+		return h.responseInternalServerError(c)
+	}
+
+	return h.responseOK(c, "phone number updated successfully", phone)
+}
+
+// Me returns the phones linked to the calling phone API key
+// @Summary      Get phones of the calling phone API key
+// @Description  Get the phones linked to the phone API key used to authenticate the request.
+// @Security	 ApiKeyAuth
+// @Tags         Phones
+// @Accept       json
+// @Produce      json
+// @Success      200 		{object}	responses.PhonesResponse
+// @Failure 	 401    	{object}	responses.Unauthorized
+// @Failure      500		{object}	responses.InternalServerError
+// @Router       /phones/me [get]
+func (h *PhoneHandler) Me(c fiber.Ctx) error {
+	ctx, span := h.tracer.StartFromFiberCtx(c)
+	defer span.End()
+
+	ctxLogger := h.tracer.CtxLogger(h.logger, span)
+
+	phones, err := h.service.IndexByPhoneAPIKey(ctx, h.userFromContext(c))
+	if err != nil {
+		ctxLogger.Error(stacktrace.Propagatef(err, "cannot fetch phones for the calling phone API key"))
+		return h.responseInternalServerError(c)
+	}
+
+	return h.responseOK(c, fmt.Sprintf("fetched %d %s", len(*phones), h.pluralize("phone", len(*phones))), phones)
 }
 
 // Delete a phone

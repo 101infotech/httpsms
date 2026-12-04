@@ -51,6 +51,31 @@ export const usePhonesStore = defineStore('phones', () => {
     await loadPhones(true)
   }
 
+  async function updatePhoneNumber(phoneID: string, phoneNumber: string) {
+    const editedPhone = phones.value.find((phone) => phone.id === phoneID)
+    const wasSelectedOwner = editedPhone?.phone_number === owner.value
+
+    const response = await apiFetch<{
+      message: string
+      data: EntitiesPhone
+    }>(`/v1/phones/${phoneID}/phone-number`, {
+      method: 'PUT',
+      body: { phone_number: phoneNumber },
+    })
+
+    await loadPhones(true)
+    if (wasSelectedOwner) {
+      owner.value = response.data.phone_number
+    }
+
+    notificationsStore.addNotification({
+      message: response.message,
+      type: 'success',
+    })
+
+    return response.data
+  }
+
   async function updatePhone(phone: EntitiesPhone) {
     try {
       const response = await apiFetch<{ message: string }>('/v1/phones', {
@@ -116,6 +141,7 @@ export const usePhonesStore = defineStore('phones', () => {
     phoneLabel,
     loadPhones,
     deletePhone,
+    updatePhoneNumber,
     updatePhone,
     getHeartbeat,
     resetState,

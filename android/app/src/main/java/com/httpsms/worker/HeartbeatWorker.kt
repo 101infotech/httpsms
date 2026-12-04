@@ -5,6 +5,7 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import com.httpsms.Constants
 import com.httpsms.HttpSmsApiService
+import com.httpsms.PhoneNumberSync
 import com.httpsms.Settings
 import timber.log.Timber
 
@@ -30,11 +31,15 @@ class HeartbeatWorker(appContext: Context, workerParams: WorkerParameters) : Wor
         }
 
         try{
-            HttpSmsApiService.create(applicationContext).storeHeartbeat(phoneNumbers.toTypedArray(), Settings.isCharging(applicationContext))
+            val isStored = HttpSmsApiService.create(applicationContext).storeHeartbeat(phoneNumbers.toTypedArray(), Settings.isCharging(applicationContext))
             Timber.d("finished sending heartbeats to server")
 
             Settings.setHeartbeatTimestampAsync(applicationContext, System.currentTimeMillis())
             Timber.d("Set the heartbeat timestamp")
+
+            if (isStored) {
+                PhoneNumberSync.sync(applicationContext)
+            }
         } catch (exception: Exception) {
             Timber.e(exception, "Failed to send [${phoneNumbers.joinToString()}] heartbeats to server")
             return Result.failure()

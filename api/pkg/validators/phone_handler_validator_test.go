@@ -7,9 +7,14 @@ import (
 	"testing"
 
 	"github.com/NdoleStudio/httpsms/pkg/entities"
+	"github.com/NdoleStudio/httpsms/pkg/repositories"
 	"github.com/NdoleStudio/httpsms/pkg/requests"
+	"github.com/NdoleStudio/httpsms/pkg/services"
 	"github.com/NdoleStudio/httpsms/pkg/telemetry"
+	"github.com/NdoleStudio/stacktrace"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
+	"gorm.io/gorm"
 )
 
 func TestPhoneHandlerValidatorAcceptsHTTPSNotificationURL(t *testing.T) {
@@ -201,11 +206,71 @@ func TestPhoneHandlerValidatorNameMaxLength(t *testing.T) {
 	}
 }
 
+func TestPhoneHandlerValidatorRejectsInvalidPhoneNumber(t *testing.T) {
+	errors := newPhoneHandlerValidator().ValidatePhoneNumber(context.Background(), "user-id", requests.PhoneNumberUpdate{
+		PhoneID:     uuid.New().String(),
+		PhoneNumber: "not-a-phone-number",
+	})
+
+	assert.NotEmpty(t, errors["phone_number"])
+}
+
+func TestPhoneHandlerValidatorRejectsDuplicatePhoneNumber(t *testing.T) {
+	validator := newPhoneHandlerValidatorWithPhone(&entities.Phone{
+		ID:          uuid.New(),
+		UserID:      entities.UserID("user-id"),
+		PhoneNumber: "+18005550199",
+	})
+
+	errors := validator.ValidatePhoneNumber(context.Background(), "user-id", requests.PhoneNumberUpdate{
+		PhoneID:     uuid.New().String(),
+		PhoneNumber: "+18005550199",
+	})
+
+	assert.NotEmpty(t, errors["phone_number"])
+}
+
+func TestPhoneHandlerValidatorAllowsTheSamePhone(t *testing.T) {
+	phoneID := uuid.New()
+	validator := newPhoneHandlerValidatorWithPhone(&entities.Phone{
+		ID:          phoneID,
+		UserID:      entities.UserID("user-id"),
+		PhoneNumber: "+18005550199",
+	})
+
+	errors := validator.ValidatePhoneNumber(context.Background(), "user-id", requests.PhoneNumberUpdate{
+		PhoneID:     phoneID.String(),
+		PhoneNumber: "+18005550199",
+	})
+
+	assert.Empty(t, errors)
+}
+
+type phoneValidatorRepository struct {
+	repositories.PhoneRepository
+	phone *entities.Phone
+}
+
+func (repository *phoneValidatorRepository) Load(context.Context, entities.UserID, string) (*entities.Phone, error) {
+	if repository.phone == nil {
+		return nil, stacktrace.PropagateWithCodef(gorm.ErrRecordNotFound, repositories.ErrCodeNotFound, "phone not found")
+	}
+	return repository.phone, nil
+}
+
+func newPhoneHandlerValidatorWithPhone(phone *entities.Phone) *PhoneHandlerValidator {
+	logger := &contactValidatorNoopLogger{}
+	tracer := telemetry.NewOtelLogger("test", logger)
+	service := services.NewPhoneService(logger, tracer, &phoneValidatorRepository{phone: phone}, nil, nil, nil)
+	return NewPhoneHandlerValidator(logger, tracer, nil, service)
+}
+
 func newPhoneHandlerValidator() *PhoneHandlerValidator {
 	logger := &contactValidatorNoopLogger{}
 	return NewPhoneHandlerValidator(
 		logger,
 		telemetry.NewOtelLogger("test", logger),
+		nil,
 		nil,
 	)
 }

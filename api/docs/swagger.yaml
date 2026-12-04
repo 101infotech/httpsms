@@ -91,6 +91,13 @@ definitions:
         items:
           type: string
         type: array
+      groups:
+        example:
+        - Students
+        - Staff
+        items:
+          type: string
+        type: array
       id:
         example: 32343a19-da5e-4b1b-a767-3298a73703cb
         type: string
@@ -117,12 +124,25 @@ definitions:
     required:
     - created_at
     - emails
+    - groups
     - id
     - name
     - phone_numbers
     - properties
     - updated_at
     - user_id
+    type: object
+  entities.ContactGroup:
+    properties:
+      count:
+        example: 42
+        type: integer
+      name:
+        example: Students
+        type: string
+    required:
+    - count
+    - name
     type: object
   entities.Discord:
     properties:
@@ -440,7 +460,15 @@ definitions:
       missed_call_auto_reply:
         example: This phone cannot receive calls. Please send an SMS instead.
         type: string
+      name:
+        example: SSIT front desk
+        type: string
       phone_number:
+        example: "+18005550199"
+        type: string
+      previous_phone_number:
+        description: PreviousPhoneNumber is the number this phone had before its most
+          recent rename.
         example: "+18005550199"
         type: string
       sim:
@@ -659,9 +687,33 @@ definitions:
     - url
     - user_id
     type: object
+  requests.BulkMessageResend:
+    properties:
+      statuses:
+        items:
+          type: string
+        type: array
+    required:
+    - statuses
+    type: object
+  requests.ContactGroupRename:
+    properties:
+      name:
+        example: Students
+        type: string
+    required:
+    - name
+    type: object
   requests.ContactItem:
     properties:
       emails:
+        items:
+          type: string
+        type: array
+      groups:
+        example:
+        - Students
+        - Staff
         items:
           type: string
         type: array
@@ -692,6 +744,13 @@ definitions:
   requests.ContactUpdateRequest:
     properties:
       emails:
+        items:
+          type: string
+        type: array
+      groups:
+        example:
+        - Students
+        - Staff
         items:
           type: string
         type: array
@@ -994,6 +1053,15 @@ definitions:
     - phone_number
     - sim
     type: object
+  requests.PhoneNumberUpdate:
+    properties:
+      phone_number:
+        description: PhoneNumber is the new E.164 phone number of the phone.
+        example: "+18005550199"
+        type: string
+    required:
+    - phone_number
+    type: object
   requests.PhoneUpsert:
     properties:
       archive_new_outgoing_message_threads:
@@ -1025,6 +1093,11 @@ definitions:
       missed_call_auto_reply:
         example: e.g. This phone cannot receive calls. Please send an SMS instead.
         type: string
+      name:
+        description: Name is a friendly name for the phone. An empty string clears
+          it.
+        example: SSIT front desk
+        type: string
       phone_number:
         example: "+18005550199"
         type: string
@@ -1044,6 +1117,7 @@ definitions:
     - message_expiration_seconds
     - messages_per_minute
     - missed_call_auto_reply
+    - name
     - phone_number
     - sim
     - unarchive_thread
@@ -1067,38 +1141,6 @@ definitions:
     - message_status_enabled
     - newsletter_enabled
     - webhook_enabled
-    type: object
-  requests.UserPaymentInvoice:
-    properties:
-      address:
-        example: 221B Baker Street, London
-        type: string
-      city:
-        example: Los Angeles
-        type: string
-      country:
-        example: US
-        type: string
-      name:
-        example: Acme Corp
-        type: string
-      notes:
-        example: Thank you for your business!
-        type: string
-      state:
-        example: CA
-        type: string
-      zip_code:
-        example: "9800"
-        type: string
-    required:
-    - address
-    - city
-    - country
-    - name
-    - notes
-    - state
-    - zip_code
     type: object
   requests.UserUpdate:
     properties:
@@ -1206,11 +1248,81 @@ definitions:
     - message
     - status
     type: object
+  responses.BulkMessageResendResponse:
+    properties:
+      data:
+        $ref: '#/definitions/responses.BulkMessageResendResult'
+      message:
+        example: Request handled successfully
+        type: string
+      status:
+        example: success
+        type: string
+    required:
+    - data
+    - message
+    - status
+    type: object
+  responses.BulkMessageResendResult:
+    properties:
+      requeued:
+        example: 12
+        type: integer
+    required:
+    - requeued
+    type: object
+  responses.BulkMessageResponse:
+    properties:
+      data:
+        $ref: '#/definitions/entities.BulkMessage'
+      message:
+        example: Request handled successfully
+        type: string
+      status:
+        example: success
+        type: string
+    required:
+    - data
+    - message
+    - status
+    type: object
   responses.BulkMessagesResponse:
     properties:
       data:
         items:
           $ref: '#/definitions/entities.BulkMessage'
+        type: array
+      message:
+        example: Request handled successfully
+        type: string
+      status:
+        example: success
+        type: string
+    required:
+    - data
+    - message
+    - status
+    type: object
+  responses.ContactGroupResponse:
+    properties:
+      data:
+        $ref: '#/definitions/entities.ContactGroup'
+      message:
+        example: Request handled successfully
+        type: string
+      status:
+        example: success
+        type: string
+    required:
+    - data
+    - message
+    - status
+    type: object
+  responses.ContactGroupsResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/entities.ContactGroup'
         type: array
       message:
         example: Request handled successfully
@@ -1475,21 +1587,6 @@ definitions:
     - message
     - status
     type: object
-  responses.OkString:
-    properties:
-      data:
-        type: string
-      message:
-        example: Request handled successfully
-        type: string
-      status:
-        example: success
-        type: string
-    required:
-    - data
-    - message
-    - status
-    type: object
   responses.PaymentRequired:
     properties:
       message:
@@ -1606,116 +1703,6 @@ definitions:
     properties:
       data:
         $ref: '#/definitions/entities.User'
-      message:
-        example: Request handled successfully
-        type: string
-      status:
-        example: success
-        type: string
-    required:
-    - data
-    - message
-    - status
-    type: object
-  responses.UserSubscriptionPaymentsResponse:
-    properties:
-      data:
-        items:
-          properties:
-            attributes:
-              properties:
-                billing_reason:
-                  type: string
-                card_brand:
-                  type: string
-                card_last_four:
-                  type: string
-                created_at:
-                  type: string
-                currency:
-                  type: string
-                currency_rate:
-                  type: string
-                discount_total:
-                  type: integer
-                discount_total_formatted:
-                  type: string
-                discount_total_usd:
-                  type: integer
-                refunded:
-                  type: boolean
-                refunded_amount:
-                  type: integer
-                refunded_amount_formatted:
-                  type: string
-                refunded_amount_usd:
-                  type: integer
-                refunded_at: {}
-                status:
-                  type: string
-                status_formatted:
-                  type: string
-                subtotal:
-                  type: integer
-                subtotal_formatted:
-                  type: string
-                subtotal_usd:
-                  type: integer
-                tax:
-                  type: integer
-                tax_formatted:
-                  type: string
-                tax_inclusive:
-                  type: boolean
-                tax_usd:
-                  type: integer
-                total:
-                  type: integer
-                total_formatted:
-                  type: string
-                total_usd:
-                  type: integer
-                updated_at:
-                  type: string
-              required:
-              - billing_reason
-              - card_brand
-              - card_last_four
-              - created_at
-              - currency
-              - currency_rate
-              - discount_total
-              - discount_total_formatted
-              - discount_total_usd
-              - refunded
-              - refunded_amount
-              - refunded_amount_formatted
-              - refunded_amount_usd
-              - refunded_at
-              - status
-              - status_formatted
-              - subtotal
-              - subtotal_formatted
-              - subtotal_usd
-              - tax
-              - tax_formatted
-              - tax_inclusive
-              - tax_usd
-              - total
-              - total_formatted
-              - total_usd
-              - updated_at
-              type: object
-            id:
-              type: string
-            type:
-              type: string
-          required:
-          - attributes
-          - id
-          - type
-          type: object
-        type: array
       message:
         example: Request handled successfully
         type: string
@@ -1856,8 +1843,22 @@ paths:
     get:
       consumes:
       - application/json
-      description: Fetches the last 10 bulk message order summaries for the authenticated
+      description: Fetches a page of bulk message order summaries for the authenticated
         user showing counts per status.
+      parameters:
+      - default: 0
+        description: number of campaigns to skip
+        in: query
+        minimum: 0
+        name: skip
+        type: integer
+      - default: 20
+        description: number of campaigns to return
+        in: query
+        maximum: 100
+        minimum: 1
+        name: limit
+        type: integer
       produces:
       - application/json
       responses:
@@ -1869,6 +1870,10 @@ paths:
           description: Unauthorized
           schema:
             $ref: '#/definitions/responses.Unauthorized'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/responses.UnprocessableEntity'
         "500":
           description: Internal Server Error
           schema:
@@ -1917,6 +1922,156 @@ paths:
       summary: Store bulk SMS file
       tags:
       - BulkSMS
+  /bulk-messages/{requestID}:
+    get:
+      consumes:
+      - application/json
+      description: Fetches the summary of one bulk message campaign for the authenticated
+        user.
+      parameters:
+      - description: the request ID of the bulk message campaign
+        in: path
+        name: requestID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/responses.BulkMessageResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/responses.Unauthorized'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/responses.NotFound'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/responses.UnprocessableEntity'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/responses.InternalServerError'
+      security:
+      - ApiKeyAuth: []
+      summary: Get a bulk message campaign
+      tags:
+      - BulkSMS
+  /bulk-messages/{requestID}/messages:
+    get:
+      consumes:
+      - application/json
+      description: Fetches the messages of one bulk message campaign for the authenticated
+        user, newest first.
+      parameters:
+      - description: the request ID of the bulk message campaign
+        in: path
+        name: requestID
+        required: true
+        type: string
+      - description: filter by message status
+        enum:
+        - pending
+        - scheduled
+        - sending
+        - sent
+        - delivered
+        - failed
+        - expired
+        in: query
+        name: status
+        type: string
+      - default: 0
+        description: number of messages to skip
+        in: query
+        minimum: 0
+        name: skip
+        type: integer
+      - default: 50
+        description: number of messages to return
+        in: query
+        maximum: 100
+        minimum: 1
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/responses.MessagesResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/responses.Unauthorized'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/responses.UnprocessableEntity'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/responses.InternalServerError'
+      security:
+      - ApiKeyAuth: []
+      summary: List the messages of a bulk message campaign
+      tags:
+      - BulkSMS
+  /bulk-messages/{requestID}/resend:
+    post:
+      consumes:
+      - application/json
+      description: Re-queues the failed or expired messages of one bulk message campaign
+        through the normal retry pipeline.
+      parameters:
+      - description: the request ID of the bulk message campaign
+        in: path
+        name: requestID
+        required: true
+        type: string
+      - description: message statuses to requeue
+        in: body
+        name: payload
+        schema:
+          $ref: '#/definitions/requests.BulkMessageResend'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/responses.BulkMessageResendResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/responses.BadRequest'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/responses.Unauthorized'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/responses.NotFound'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/responses.UnprocessableEntity'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/responses.InternalServerError'
+      security:
+      - ApiKeyAuth: []
+      summary: Resend failed messages of a bulk message campaign
+      tags:
+      - BulkSMS
   /contacts:
     get:
       consumes:
@@ -1933,6 +2088,10 @@ paths:
       - description: filter contacts containing query
         in: query
         name: query
+        type: string
+      - description: filter contacts belonging to the exact group
+        in: query
+        name: group
         type: string
       - description: field to sort contacts by
         enum:
@@ -2114,12 +2273,124 @@ paths:
       summary: Update a contact
       tags:
       - Contacts
+  /contacts/groups:
+    get:
+      consumes:
+      - application/json
+      description: Returns every group label used by the user's contacts together
+        with the number of contacts carrying it.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/responses.ContactGroupsResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/responses.Unauthorized'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/responses.InternalServerError'
+      security:
+      - ApiKeyAuth: []
+      summary: List contact groups
+      tags:
+      - Contacts
+  /contacts/groups/{name}:
+    delete:
+      consumes:
+      - application/json
+      description: Removes a group label from every contact of the authenticated user.
+        The contacts themselves are kept.
+      parameters:
+      - description: Name of the group
+        in: path
+        name: name
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/responses.ContactGroupResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/responses.BadRequest'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/responses.Unauthorized'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/responses.UnprocessableEntity'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/responses.InternalServerError'
+      security:
+      - ApiKeyAuth: []
+      summary: Delete a contact group
+      tags:
+      - Contacts
+    put:
+      consumes:
+      - application/json
+      description: Renames a group label on every contact of the authenticated user
+        that carries it.
+      parameters:
+      - description: Current name of the group
+        in: path
+        name: name
+        required: true
+        type: string
+      - description: New group name
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/requests.ContactGroupRename'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/responses.ContactGroupResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/responses.BadRequest'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/responses.Unauthorized'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/responses.UnprocessableEntity'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/responses.InternalServerError'
+      security:
+      - ApiKeyAuth: []
+      summary: Rename a contact group
+      tags:
+      - Contacts
   /contacts/upload:
     post:
       consumes:
       - multipart/form-data
-      description: 'Uploads a CSV file (multipart field "document") of contacts. Columns:
-        Name, Emails, PhoneNumbers (multi-values separated by ";").'
+      description: 'Uploads a CSV file (multipart field "document") of contacts. Required
+        columns: Name, Emails, PhoneNumbers. Optional column: Groups. Multi-values
+        are separated by ";" or ",".'
       parameters:
       - description: CSV file of contacts
         in: formData
@@ -2929,6 +3200,58 @@ paths:
       tags:
       - Messages
   /messages/calls/missed:
+    get:
+      consumes:
+      - application/json
+      description: This returns the list of missed calls of a user sorted by creation
+        time in descending order
+      parameters:
+      - collectionFormat: multi
+        description: the owner's phone numbers
+        in: query
+        items:
+          type: string
+        name: owners
+        type: array
+      - description: number of missed calls to skip
+        in: query
+        minimum: 0
+        name: skip
+        type: integer
+      - description: number of missed calls to return
+        in: query
+        maximum: 100
+        minimum: 1
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/responses.MessagesResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/responses.BadRequest'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/responses.Unauthorized'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/responses.UnprocessableEntity'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/responses.InternalServerError'
+      security:
+      - ApiKeyAuth: []
+      summary: Get all missed calls of a user
+      tags:
+      - Messages
     post:
       consumes:
       - application/json
@@ -3471,6 +3794,57 @@ paths:
       summary: Delete Phone
       tags:
       - Phones
+  /phones/{phoneID}/phone-number:
+    put:
+      consumes:
+      - application/json
+      description: Updates a phone number and moves all messages, threads and heartbeats
+        to the new number.
+      parameters:
+      - default: 32343a19-da5e-4b1b-a767-3298a73703ca
+        description: ID of the phone
+        in: path
+        name: phoneID
+        required: true
+        type: string
+      - description: Payload of the new phone number.
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/requests.PhoneNumberUpdate'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/responses.PhoneResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/responses.BadRequest'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/responses.Unauthorized'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/responses.NotFound'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/responses.UnprocessableEntity'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/responses.InternalServerError'
+      security:
+      - ApiKeyAuth: []
+      summary: Update the phone number of a phone
+      tags:
+      - Phones
   /phones/fcm-token:
     put:
       consumes:
@@ -3512,6 +3886,32 @@ paths:
       security:
       - ApiKeyAuth: []
       summary: Upserts the FCM token of a phone
+      tags:
+      - Phones
+  /phones/me:
+    get:
+      consumes:
+      - application/json
+      description: Get the phones linked to the phone API key used to authenticate
+        the request.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/responses.PhonesResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/responses.Unauthorized'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/responses.InternalServerError'
+      security:
+      - ApiKeyAuth: []
+      summary: Get phones of the calling phone API key
       tags:
       - Phones
   /send-schedules:
@@ -3844,149 +4244,6 @@ paths:
       security:
       - ApiKeyAuth: []
       summary: Update a user
-      tags:
-      - Users
-  /users/subscription:
-    delete:
-      description: Cancel the subscription of the authenticated user.
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/responses.NoContent'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/responses.BadRequest'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/responses.Unauthorized'
-        "422":
-          description: Unprocessable Entity
-          schema:
-            $ref: '#/definitions/responses.UnprocessableEntity'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/responses.InternalServerError'
-      security:
-      - ApiKeyAuth: []
-      summary: Cancel the user's subscription
-      tags:
-      - Users
-  /users/subscription-update-url:
-    get:
-      description: Fetches the subscription URL of the authenticated user.
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/responses.OkString'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/responses.BadRequest'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/responses.Unauthorized'
-        "422":
-          description: Unprocessable Entity
-          schema:
-            $ref: '#/definitions/responses.UnprocessableEntity'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/responses.InternalServerError'
-      security:
-      - ApiKeyAuth: []
-      summary: Currently authenticated user subscription update URL
-      tags:
-      - Users
-  /users/subscription/invoices/{subscriptionInvoiceID}:
-    post:
-      consumes:
-      - application/json
-      description: Generates a new invoice PDF file for the given subscription payment
-        with given parameters.
-      parameters:
-      - description: Generate subscription payment invoice parameters
-        in: body
-        name: payload
-        required: true
-        schema:
-          $ref: '#/definitions/requests.UserPaymentInvoice'
-      - description: ID of the subscription invoice to generate the PDF for
-        in: path
-        name: subscriptionInvoiceID
-        required: true
-        type: string
-      produces:
-      - application/pdf
-      responses:
-        "200":
-          description: OK
-          schema:
-            type: file
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/responses.BadRequest'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/responses.Unauthorized'
-        "422":
-          description: Unprocessable Entity
-          schema:
-            $ref: '#/definitions/responses.UnprocessableEntity'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/responses.InternalServerError'
-      security:
-      - ApiKeyAuth: []
-      summary: Generate a subscription payment invoice
-      tags:
-      - Users
-  /users/subscription/payments:
-    get:
-      consumes:
-      - application/json
-      description: Subscription payments are generated throughout the lifecycle of
-        a subscription, typically there is one at the time of purchase and then one
-        for each renewal.
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/responses.UserSubscriptionPaymentsResponse'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/responses.BadRequest'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/responses.Unauthorized'
-        "422":
-          description: Unprocessable Entity
-          schema:
-            $ref: '#/definitions/responses.UnprocessableEntity'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/responses.InternalServerError'
-      security:
-      - ApiKeyAuth: []
-      summary: Get the last 10 subscription payments.
       tags:
       - Users
   /v1/attachments/{userID}/{messageID}/{attachmentIndex}/{filename}:

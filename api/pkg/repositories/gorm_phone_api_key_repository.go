@@ -128,6 +128,7 @@ func (repository *gormPhoneAPIKeyRepository) LoadAuthContext(ctx context.Context
 		ID:            phoneAPIKey.UserID,
 		Email:         phoneAPIKey.UserEmail,
 		PhoneAPIKeyID: &phoneAPIKey.ID,
+		PhoneIDs:      phoneAPIKey.PhoneIDs,
 		PhoneNumbers:  phoneAPIKey.PhoneNumbers,
 	}
 

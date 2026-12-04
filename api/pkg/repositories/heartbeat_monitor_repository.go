@@ -30,4 +30,7 @@ type HeartbeatMonitorRepository interface {
 
 	// DeleteAllForUser deletes all entities.HeartbeatMonitor for a user
 	DeleteAllForUser(ctx context.Context, userID entities.UserID) error
+
+	// UpdateOwner updates the owner of all heartbeat monitors for a user
+	UpdateOwner(ctx context.Context, userID entities.UserID, oldNumber string, newNumber string) error
 }

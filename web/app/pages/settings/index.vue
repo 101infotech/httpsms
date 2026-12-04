@@ -9,12 +9,14 @@ import {
   mdiRefresh,
   mdiLinkVariant,
   mdiSquareEditOutline,
+  mdiPencil,
   mdiDelete,
   mdiContentSave,
   mdiConnection,
   mdiCalendarClock,
   mdiPlus,
 } from '@mdi/js'
+import { parsePhoneNumberFromString } from 'libphonenumber-js'
 import {
   getAuth,
   sendEmailVerification,
@@ -431,8 +433,11 @@ async function deleteDiscord(id: string) {
 // Phones
 // ---------------------------------------------------------------------------
 const updatingPhone = ref(false)
+const updatingPhoneNumber = ref(false)
 const showPhoneEdit = ref(false)
 const showPhoneDelete = ref(false)
+const showPhoneNumberEdit = ref(false)
+const phoneNumberDraft = ref('')
 const activePhone = ref<EntitiesPhone | null>(null)
 
 function showEditPhone(phoneId: string) {
@@ -441,6 +446,59 @@ function showEditPhone(phoneId: string) {
   resetErrors()
   activePhone.value = { ...phone }
   showPhoneEdit.value = true
+}
+
+function showEditPhoneNumber() {
+  if (!activePhone.value) return
+  resetErrors()
+  phoneNumberDraft.value = activePhone.value.phone_number
+  showPhoneNumberEdit.value = true
+}
+
+function normalizePhoneNumber(value: string): string | null {
+  if (!activePhone.value) return null
+  const region = parsePhoneNumberFromString(
+    activePhone.value.phone_number,
+  )?.country
+  const parsed = parsePhoneNumberFromString(value.trim(), region)
+  if (!parsed?.isValid()) return null
+  return parsed.number
+}
+
+async function updatePhoneNumber() {
+  const phone = activePhone.value
+  if (!phone || updatingPhoneNumber.value) return
+  resetErrors()
+
+  const phoneNumber = normalizePhoneNumber(phoneNumberDraft.value)
+  if (!phoneNumber) {
+    errorMessages.value.add(
+      'phone_number',
+      'Enter a valid phone number in the international format',
+    )
+    return
+  }
+
+  updatingPhoneNumber.value = true
+  try {
+    const updated = await phonesStore.updatePhoneNumber(phone.id, phoneNumber)
+    activePhone.value = {
+      ...phone,
+      phone_number: updated.phone_number,
+      updated_at: updated.updated_at,
+    }
+    showPhoneNumberEdit.value = false
+  } catch (error: unknown) {
+    errorMessages.value = getErrorMessages(error)
+    if (errorMessages.value.size() === 0) {
+      notificationsStore.addNotification({
+        message: getApiErrorMessage(error, 'Failed to update phone number'),
+        type: 'error',
+      })
+    }
+  } finally {
+    updatingPhoneNumber.value = false
+  }
 }
 
 async function updatePhone() {
@@ -1620,12 +1678,24 @@ onMounted(async () => {
                 />
                 <VTextField
                   variant="outlined"
-                  disabled
+                  readonly
                   density="compact"
-                  label="Phone Number"
+                  :label="`Phone Number (${activePhone.sim})`"
                   :model-value="activePhone.phone_number"
                   :error-messages="errorMessages.get('phone_number')"
-                />
+                >
+                  <template #append-inner>
+                    <VBtn
+                      :icon="mdiPencil"
+                      size="small"
+                      variant="text"
+                      color="primary"
+                      aria-label="Edit phone number"
+                      :disabled="updatingPhone"
+                      @click="showEditPhoneNumber"
+                    />
+                  </template>
+                </VTextField>
                 <VTextField
                   variant="outlined"
                   disabled
@@ -1757,6 +1827,53 @@ onMounted(async () => {
           >
             <VIcon v-if="lgAndUp" start :icon="mdiDelete" />
             Delete
+          </VBtn>
+        </VCardActions>
+      </VCard>
+    </VDialog>
+
+    <!-- Phone Number Edit Dialog -->
+    <VDialog
+      v-model="showPhoneNumberEdit"
+      max-width="500px"
+      opacity="0.9"
+      :persistent="updatingPhoneNumber"
+    >
+      <VCard>
+        <VCardTitle>Edit Phone Number</VCardTitle>
+        <VCardText>
+          <p class="text-medium-emphasis mt-0">
+            Messages, threads and heartbeats move to the new number. The phone
+            app updates itself on its next heartbeat (within 15 minutes) or when
+            it is opened.
+          </p>
+          <VTextField
+            v-model="phoneNumberDraft"
+            variant="outlined"
+            density="compact"
+            label="New phone number"
+            placeholder="+18005550199"
+            autofocus
+            :error="errorMessages.has('phone_number')"
+            :error-messages="errorMessages.get('phone_number')"
+          />
+        </VCardText>
+        <VCardActions>
+          <VBtn
+            color="primary"
+            :loading="updatingPhoneNumber"
+            :disabled="updatingPhoneNumber"
+            @click="updatePhoneNumber"
+          >
+            Update phone number
+          </VBtn>
+          <VSpacer />
+          <VBtn
+            variant="text"
+            :disabled="updatingPhoneNumber"
+            @click="showPhoneNumberEdit = false"
+          >
+            Cancel
           </VBtn>
         </VCardActions>
       </VCard>

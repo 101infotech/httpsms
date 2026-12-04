@@ -132,6 +132,7 @@ func (listener *MessageListener) OnMessagePhoneFailed(ctx context.Context, event
 		UserID:       payload.UserID,
 		ErrorMessage: payload.ErrorMessage,
 		Timestamp:    payload.Timestamp,
+		Source:       event.Source(),
 	}
 
 	if err := listener.service.HandleMessageFailed(ctx, handleParams); err != nil {

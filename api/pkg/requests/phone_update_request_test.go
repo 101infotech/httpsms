@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/NdoleStudio/httpsms/pkg/entities"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -36,6 +37,27 @@ func TestPhoneUpsertArchiveNewOutgoingMessageThreadsPresence(t *testing.T) {
 			assert.Equal(t, test.want, *params.ArchiveNewOutgoingMessageThreads)
 		})
 	}
+}
+
+func TestPhoneNumberUpdateSanitize(t *testing.T) {
+	input := PhoneNumberUpdate{PhoneNumber: "  +1 (800) 555-0199  "}
+
+	sanitized := input.Sanitize()
+
+	assert.Equal(t, "+18005550199", sanitized.PhoneNumber)
+}
+
+func TestPhoneNumberUpdateToParams(t *testing.T) {
+	phoneID := uuid.New()
+	input := PhoneNumberUpdate{PhoneID: phoneID.String(), PhoneNumber: "+18005550199"}
+
+	params := input.ToPhoneNumberUpdateParams(entities.AuthContext{ID: entities.UserID("user-id")}, "https://httpsms.test")
+
+	assert.Equal(t, entities.UserID("user-id"), params.UserID)
+	assert.Equal(t, phoneID, params.PhoneID)
+	assert.Equal(t, "https://httpsms.test", params.Source)
+	require.NotNil(t, params.PhoneNumber)
+	assert.Equal(t, int32(1), params.PhoneNumber.GetCountryCode())
 }
 
 func TestPhoneUpsertName(t *testing.T) {

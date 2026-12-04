@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.httpsms.Constants
 import com.httpsms.HttpSmsApiService
+import com.httpsms.PhoneNumberSync
 import com.httpsms.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,9 +38,30 @@ data class MainUiState(
 class MainViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState = _uiState.asStateFlow()
+    private var syncInProgress = false
 
     fun initialize(context: Context, appVersion: String) {
         updateState(context, appVersion)
+        syncPhoneNumbers(context, appVersion)
+    }
+
+    fun syncPhoneNumbers(context: Context, appVersion: String) {
+        if (syncInProgress) {
+            return
+        }
+
+        syncInProgress = true
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    PhoneNumberSync.sync(appContext)
+                }
+                updateState(appContext, appVersion)
+            } finally {
+                syncInProgress = false
+            }
+        }
     }
 
     fun updateState(context: Context, appVersion: String) {
@@ -100,6 +122,7 @@ class MainViewModel : ViewModel() {
                         "Could not send heartbeat make sure the phone is connected to the internet"
                     } else {
                         Settings.setHeartbeatTimestampAsync(context, System.currentTimeMillis())
+                        PhoneNumberSync.sync(context.applicationContext)
                         null
                     }
                 } catch (exception: Exception) {

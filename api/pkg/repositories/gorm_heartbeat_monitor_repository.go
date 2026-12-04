@@ -45,6 +45,28 @@ func (repository *gormHeartbeatMonitorRepository) DeleteAllForUser(ctx context.C
 	return nil
 }
 
+// UpdateOwner updates the owner of all heartbeat monitors for a user
+func (repository *gormHeartbeatMonitorRepository) UpdateOwner(ctx context.Context, userID entities.UserID, oldNumber string, newNumber string) error {
+	ctx, span := repository.tracer.Start(ctx)
+	defer span.End()
+
+	ctx, cancel := context.WithTimeout(ctx, dbOperationDuration)
+	defer cancel()
+
+	err := repository.db.WithContext(ctx).
+		Model(&entities.HeartbeatMonitor{}).
+		Where("user_id = ?", userID).
+		Where("owner = ?", oldNumber).
+		Updates(map[string]any{
+			"owner":      newNumber,
+			"updated_at": time.Now().UTC(),
+		}).Error
+	if err != nil {
+		return repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot update heartbeat monitors from owner [%s] to [%s] for user [%s]", oldNumber, newNumber, userID))
+	}
+	return nil
+}
+
 // UpdatePhoneOnline updates the online status of a phone
 func (repository *gormHeartbeatMonitorRepository) UpdatePhoneOnline(ctx context.Context, userID entities.UserID, monitorID uuid.UUID, isOnline bool) error {
 	ctx, span := repository.tracer.Start(ctx)

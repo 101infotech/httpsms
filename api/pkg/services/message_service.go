@@ -119,18 +119,101 @@ func (service *MessageService) DeleteAllForUser(ctx context.Context, userID enti
 	return nil
 }
 
-// GetBulkMessages fetches the last bulk message summaries for a user
-func (service *MessageService) GetBulkMessages(ctx context.Context, userID entities.UserID) ([]*entities.BulkMessage, error) {
+// GetBulkMessages fetches a page of bulk message summaries for a user
+func (service *MessageService) GetBulkMessages(ctx context.Context, userID entities.UserID, skip int, limit int) ([]*entities.BulkMessage, error) {
 	ctx, span, ctxLogger := service.tracer.StartWithLogger(ctx, service.logger)
 	defer span.End()
 
-	orders, err := service.repository.GetBulkMessages(ctx, userID, 10)
+	orders, err := service.repository.GetBulkMessages(ctx, userID, skip, limit)
 	if err != nil {
 		return nil, service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "could not fetch bulk messages for user [%s]", userID))
 	}
 
 	ctxLogger.Info(fmt.Sprintf("fetched [%d] bulk messages for user [%s]", len(orders), userID))
 	return orders, nil
+}
+
+// GetBulkMessage fetches a single bulk message summary for a user
+func (service *MessageService) GetBulkMessage(ctx context.Context, userID entities.UserID, requestID string) (*entities.BulkMessage, error) {
+	ctx, span, ctxLogger := service.tracer.StartWithLogger(ctx, service.logger)
+	defer span.End()
+
+	bulkMessage, err := service.repository.GetBulkMessage(ctx, userID, requestID)
+	if err != nil {
+		return nil, service.tracer.WrapErrorSpan(span, stacktrace.PropagateWithCodef(err, stacktrace.GetCode(err), "could not fetch bulk message [%s] for user [%s]", requestID, userID))
+	}
+
+	ctxLogger.Info(fmt.Sprintf("fetched bulk message [%s] for user [%s]", requestID, userID))
+	return bulkMessage, nil
+}
+
+// GetBulkMessageMessages fetches the messages of a bulk message campaign for a user
+func (service *MessageService) GetBulkMessageMessages(ctx context.Context, userID entities.UserID, requestID string, statuses []entities.MessageStatus, skip int, limit int) ([]*entities.Message, error) {
+	ctx, span, ctxLogger := service.tracer.StartWithLogger(ctx, service.logger)
+	defer span.End()
+
+	messages, err := service.repository.GetBulkMessageMessages(ctx, userID, requestID, statuses, skip, limit)
+	if err != nil {
+		return nil, service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "could not fetch messages of bulk message [%s] for user [%s]", requestID, userID))
+	}
+
+	ctxLogger.Info(fmt.Sprintf("fetched [%d] messages of bulk message [%s] for user [%s]", len(messages), requestID, userID))
+	return messages, nil
+}
+
+// ResendBulkMessages re-queues the failed or expired messages of a bulk message campaign for a user
+func (service *MessageService) ResendBulkMessages(ctx context.Context, source string, userID entities.UserID, requestID string, statuses []entities.MessageStatus) (int, error) {
+	ctx, span, ctxLogger := service.tracer.StartWithLogger(ctx, service.logger)
+	defer span.End()
+
+	const batchSize = 500
+	const maxMessages = 5000
+
+	requeued := 0
+	for requeued < maxMessages {
+		batch := batchSize
+		if remaining := maxMessages - requeued; remaining < batch {
+			batch = remaining
+		}
+
+		messages, err := service.repository.ResendBulkMessages(ctx, userID, requestID, statuses, batch)
+		if err != nil {
+			return requeued, service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "could not requeue messages of bulk message [%s] for user [%s]", requestID, userID))
+		}
+
+		if len(messages) == 0 {
+			break
+		}
+
+		requeued += len(messages)
+
+		for _, message := range messages {
+			event, err := service.createMessageSendRetryEvent(source, &events.MessageSendRetryPayload{
+				MessageID: message.ID,
+				Timestamp: time.Now().UTC(),
+				Contact:   message.Contact,
+				Owner:     message.Owner,
+				Encrypted: message.Encrypted,
+				UserID:    message.UserID,
+				Content:   message.Content,
+				SIM:       message.SIM,
+			})
+			if err != nil {
+				return requeued, service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot create [%s] event for requeued message with ID [%s]", events.EventTypeMessageSendRetry, message.ID))
+			}
+
+			if err = service.eventDispatcher.Dispatch(ctx, event); err != nil {
+				return requeued, service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot dispatch [%s] event for requeued message with ID [%s]", event.Type(), message.ID))
+			}
+		}
+
+		if len(messages) < batch {
+			break
+		}
+	}
+
+	ctxLogger.Info(fmt.Sprintf("requeued [%d] messages of bulk message [%s] for user [%s]", requeued, requestID, userID))
+	return requeued, nil
 }
 
 // DeleteMessage deletes a message from the database
@@ -718,6 +801,7 @@ type HandleMessageFailedParams struct {
 	UserID       entities.UserID
 	ErrorMessage string
 	Timestamp    time.Time
+	Source       string
 }
 
 // HandleMessageFailed handles when a message could not be sent by a mobile phone
@@ -736,12 +820,82 @@ func (service *MessageService) HandleMessageFailed(ctx context.Context, params H
 		return service.tracer.WrapErrorSpan(span, stacktrace.NewErrorf("message has already been delivered with status [%s]", message.Status))
 	}
 
+	if shouldRetryFailedMessage(message, params.ErrorMessage) {
+		delay := failedMessageRetryDelay(message.SendAttemptCount)
+
+		if err = service.repository.Update(ctx, message.Retrying(params.Timestamp)); err != nil {
+			return service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot update message with id [%s] for retry", message.ID))
+		}
+
+		event, err := service.createMessageSendRetryEvent(params.Source, &events.MessageSendRetryPayload{
+			MessageID: message.ID,
+			Timestamp: time.Now().UTC(),
+			Contact:   message.Contact,
+			Owner:     message.Owner,
+			Encrypted: message.Encrypted,
+			UserID:    message.UserID,
+			Content:   message.Content,
+			SIM:       message.SIM,
+		})
+		if err != nil {
+			return service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot create [%s] event for failed message with ID [%s]", events.EventTypeMessageSendRetry, message.ID))
+		}
+
+		if _, err = service.eventDispatcher.DispatchWithTimeout(ctx, event, delay); err != nil {
+			return service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot dispatch [%s] event for message with ID [%s]", event.Type(), message.ID))
+		}
+
+		ctxLogger.Info(fmt.Sprintf("scheduled retry [%s] for message with id [%s] after [%s]", message.Status, message.ID, delay))
+		return nil
+	}
+
 	if err = service.repository.Update(ctx, message.Failed(params.Timestamp, params.ErrorMessage)); err != nil {
 		return service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot update message with id [%s] as sent", message.ID))
 	}
 
 	ctxLogger.Info(fmt.Sprintf("message with id [%s] has been updated to status [%s]", message.ID, message.Status))
 	return nil
+}
+
+var transientFailurePrefixes = []string{
+	"MODEM_ERROR",
+	"RIL_SMS_SEND_FAIL_RETRY",
+	"NO_SERVICE",
+	"RADIO_OFF",
+	"RADIO_NOT_AVAILABLE",
+	"NETWORK_ERROR",
+	"GENERIC_FAILURE",
+	"LIMIT_EXCEEDED",
+	"UNKNOWN:111",
+	"UNKNOWN:101",
+}
+
+const maxFailedMessageRetryDelay = 10 * time.Minute
+
+func isTransientFailureReason(reason string) bool {
+	reason = strings.TrimSpace(reason)
+	for _, prefix := range transientFailurePrefixes {
+		if strings.HasPrefix(reason, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func shouldRetryFailedMessage(message *entities.Message, reason string) bool {
+	return isTransientFailureReason(reason) && message.SendAttemptCount < message.MaxSendAttempts
+}
+
+func failedMessageRetryDelay(attempt uint) time.Duration {
+	if attempt >= 5 {
+		return maxFailedMessageRetryDelay
+	}
+
+	delay := time.Duration(1<<attempt) * 30 * time.Second
+	if delay > maxFailedMessageRetryDelay {
+		return maxFailedMessageRetryDelay
+	}
+	return delay
 }
 
 // HandleMessageDelivered handles when a message is has been delivered by a mobile phone

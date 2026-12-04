@@ -150,7 +150,7 @@ const docTemplate = `{
                         "ApiKeyAuth": []
                     }
                 ],
-                "description": "Fetches the last 10 bulk message order summaries for the authenticated user showing counts per status.",
+                "description": "Fetches a page of bulk message order summaries for the authenticated user showing counts per status.",
                 "consumes": [
                     "application/json"
                 ],
@@ -161,6 +161,25 @@ const docTemplate = `{
                     "BulkSMS"
                 ],
                 "summary": "List bulk message orders",
+                "parameters": [
+                    {
+                        "minimum": 0,
+                        "type": "integer",
+                        "default": 0,
+                        "description": "number of campaigns to skip",
+                        "name": "skip",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 20,
+                        "description": "number of campaigns to return",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -172,6 +191,12 @@ const docTemplate = `{
                         "description": "Unauthorized",
                         "schema": {
                             "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/responses.UnprocessableEntity"
                         }
                     },
                     "500": {
@@ -242,6 +267,229 @@ const docTemplate = `{
                 }
             }
         },
+        "/bulk-messages/{requestID}": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Fetches the summary of one bulk message campaign for the authenticated user.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "BulkSMS"
+                ],
+                "summary": "Get a bulk message campaign",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "the request ID of the bulk message campaign",
+                        "name": "requestID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/responses.BulkMessageResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/responses.NotFound"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/responses.UnprocessableEntity"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            }
+        },
+        "/bulk-messages/{requestID}/messages": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Fetches the messages of one bulk message campaign for the authenticated user, newest first.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "BulkSMS"
+                ],
+                "summary": "List the messages of a bulk message campaign",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "the request ID of the bulk message campaign",
+                        "name": "requestID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "pending",
+                            "scheduled",
+                            "sending",
+                            "sent",
+                            "delivered",
+                            "failed",
+                            "expired"
+                        ],
+                        "type": "string",
+                        "description": "filter by message status",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 0,
+                        "type": "integer",
+                        "default": 0,
+                        "description": "number of messages to skip",
+                        "name": "skip",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 50,
+                        "description": "number of messages to return",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/responses.MessagesResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/responses.UnprocessableEntity"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            }
+        },
+        "/bulk-messages/{requestID}/resend": {
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Re-queues the failed or expired messages of one bulk message campaign through the normal retry pipeline.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "BulkSMS"
+                ],
+                "summary": "Resend failed messages of a bulk message campaign",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "the request ID of the bulk message campaign",
+                        "name": "requestID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "message statuses to requeue",
+                        "name": "payload",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/requests.BulkMessageResend"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/responses.BulkMessageResendResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/responses.BadRequest"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/responses.NotFound"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/responses.UnprocessableEntity"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            }
+        },
         "/contacts": {
             "get": {
                 "security": [
@@ -272,6 +520,12 @@ const docTemplate = `{
                         "type": "string",
                         "description": "filter contacts containing query",
                         "name": "query",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "filter contacts belonging to the exact group",
+                        "name": "group",
                         "in": "query"
                     },
                     {
@@ -400,6 +654,175 @@ const docTemplate = `{
                 }
             }
         },
+        "/contacts/groups": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Returns every group label used by the user's contacts together with the number of contacts carrying it.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Contacts"
+                ],
+                "summary": "List contact groups",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/responses.ContactGroupsResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            }
+        },
+        "/contacts/groups/{name}": {
+            "put": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Renames a group label on every contact of the authenticated user that carries it.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Contacts"
+                ],
+                "summary": "Rename a contact group",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Current name of the group",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "New group name",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/requests.ContactGroupRename"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/responses.ContactGroupResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/responses.BadRequest"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/responses.UnprocessableEntity"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Removes a group label from every contact of the authenticated user. The contacts themselves are kept.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Contacts"
+                ],
+                "summary": "Delete a contact group",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Name of the group",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/responses.ContactGroupResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/responses.BadRequest"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/responses.UnprocessableEntity"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            }
+        },
         "/contacts/upload": {
             "post": {
                 "security": [
@@ -407,7 +830,7 @@ const docTemplate = `{
                         "ApiKeyAuth": []
                     }
                 ],
-                "description": "Uploads a CSV file (multipart field \"document\") of contacts. Columns: Name, Emails, PhoneNumbers (multi-values separated by \";\").",
+                "description": "Uploads a CSV file (multipart field \"document\") of contacts. Required columns: Name, Emails, PhoneNumbers. Optional column: Groups. Multi-values are separated by \";\" or \",\".",
                 "consumes": [
                     "multipart/form-data"
                 ],
@@ -1566,6 +1989,83 @@ const docTemplate = `{
             }
         },
         "/messages/calls/missed": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "This returns the list of missed calls of a user sorted by creation time in descending order",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Messages"
+                ],
+                "summary": "Get all missed calls of a user",
+                "parameters": [
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "the owner's phone numbers",
+                        "name": "owners",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 0,
+                        "type": "integer",
+                        "description": "number of missed calls to skip",
+                        "name": "skip",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "number of missed calls to return",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/responses.MessagesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/responses.BadRequest"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/responses.UnprocessableEntity"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            },
             "post": {
                 "security": [
                     {
@@ -2602,6 +3102,46 @@ const docTemplate = `{
                 }
             }
         },
+        "/phones/me": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Get the phones linked to the phone API key used to authenticate the request.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Phones"
+                ],
+                "summary": "Get phones of the calling phone API key",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/responses.PhonesResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            }
+        },
         "/phones/{phoneID}": {
             "delete": {
                 "security": [
@@ -2647,6 +3187,83 @@ const docTemplate = `{
                         "description": "Unauthorized",
                         "schema": {
                             "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/responses.UnprocessableEntity"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            }
+        },
+        "/phones/{phoneID}/phone-number": {
+            "put": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Updates a phone number and moves all messages, threads and heartbeats to the new number.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Phones"
+                ],
+                "summary": "Update the phone number of a phone",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "default": "32343a19-da5e-4b1b-a767-3298a73703ca",
+                        "description": "ID of the phone",
+                        "name": "phoneID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Payload of the new phone number.",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/requests.PhoneNumberUpdate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/responses.PhoneResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/responses.BadRequest"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/responses.NotFound"
                         }
                     },
                     "422": {
@@ -3037,226 +3654,6 @@ const docTemplate = `{
                         "description": "Unauthorized",
                         "schema": {
                             "$ref": "#/definitions/responses.Unauthorized"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/responses.InternalServerError"
-                        }
-                    }
-                }
-            }
-        },
-        "/users/subscription": {
-            "delete": {
-                "security": [
-                    {
-                        "ApiKeyAuth": []
-                    }
-                ],
-                "description": "Cancel the subscription of the authenticated user.",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Users"
-                ],
-                "summary": "Cancel the user's subscription",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/responses.NoContent"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/responses.BadRequest"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/responses.Unauthorized"
-                        }
-                    },
-                    "422": {
-                        "description": "Unprocessable Entity",
-                        "schema": {
-                            "$ref": "#/definitions/responses.UnprocessableEntity"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/responses.InternalServerError"
-                        }
-                    }
-                }
-            }
-        },
-        "/users/subscription-update-url": {
-            "get": {
-                "security": [
-                    {
-                        "ApiKeyAuth": []
-                    }
-                ],
-                "description": "Fetches the subscription URL of the authenticated user.",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Users"
-                ],
-                "summary": "Currently authenticated user subscription update URL",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/responses.OkString"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/responses.BadRequest"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/responses.Unauthorized"
-                        }
-                    },
-                    "422": {
-                        "description": "Unprocessable Entity",
-                        "schema": {
-                            "$ref": "#/definitions/responses.UnprocessableEntity"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/responses.InternalServerError"
-                        }
-                    }
-                }
-            }
-        },
-        "/users/subscription/invoices/{subscriptionInvoiceID}": {
-            "post": {
-                "security": [
-                    {
-                        "ApiKeyAuth": []
-                    }
-                ],
-                "description": "Generates a new invoice PDF file for the given subscription payment with given parameters.",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/pdf"
-                ],
-                "tags": [
-                    "Users"
-                ],
-                "summary": "Generate a subscription payment invoice",
-                "parameters": [
-                    {
-                        "description": "Generate subscription payment invoice parameters",
-                        "name": "payload",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/requests.UserPaymentInvoice"
-                        }
-                    },
-                    {
-                        "type": "string",
-                        "description": "ID of the subscription invoice to generate the PDF for",
-                        "name": "subscriptionInvoiceID",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "file"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/responses.BadRequest"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/responses.Unauthorized"
-                        }
-                    },
-                    "422": {
-                        "description": "Unprocessable Entity",
-                        "schema": {
-                            "$ref": "#/definitions/responses.UnprocessableEntity"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/responses.InternalServerError"
-                        }
-                    }
-                }
-            }
-        },
-        "/users/subscription/payments": {
-            "get": {
-                "security": [
-                    {
-                        "ApiKeyAuth": []
-                    }
-                ],
-                "description": "Subscription payments are generated throughout the lifecycle of a subscription, typically there is one at the time of purchase and then one for each renewal.",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Users"
-                ],
-                "summary": "Get the last 10 subscription payments.",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/responses.UserSubscriptionPaymentsResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/responses.BadRequest"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/responses.Unauthorized"
-                        }
-                    },
-                    "422": {
-                        "description": "Unprocessable Entity",
-                        "schema": {
-                            "$ref": "#/definitions/responses.UnprocessableEntity"
                         }
                     },
                     "500": {
@@ -3841,6 +4238,7 @@ const docTemplate = `{
             "required": [
                 "created_at",
                 "emails",
+                "groups",
                 "id",
                 "name",
                 "phone_numbers",
@@ -3860,6 +4258,16 @@ const docTemplate = `{
                     },
                     "example": [
                         "alice@example.com"
+                    ]
+                },
+                "groups": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "Students",
+                        "Staff"
                     ]
                 },
                 "id": {
@@ -3893,6 +4301,23 @@ const docTemplate = `{
                 "user_id": {
                     "type": "string",
                     "example": "WB7DRDWrJZRGbYrv2CKGkqbzvqdC"
+                }
+            }
+        },
+        "entities.ContactGroup": {
+            "type": "object",
+            "required": [
+                "count",
+                "name"
+            ],
+            "properties": {
+                "count": {
+                    "type": "integer",
+                    "example": 42
+                },
+                "name": {
+                    "type": "string",
+                    "example": "Students"
                 }
             }
         },
@@ -4318,7 +4743,16 @@ const docTemplate = `{
                     "type": "string",
                     "example": "This phone cannot receive calls. Please send an SMS instead."
                 },
+                "name": {
+                    "type": "string",
+                    "example": "SSIT front desk"
+                },
                 "phone_number": {
+                    "type": "string",
+                    "example": "+18005550199"
+                },
+                "previous_phone_number": {
+                    "description": "PreviousPhoneNumber is the number this phone had before its most recent rename.",
                     "type": "string",
                     "example": "+18005550199"
                 },
@@ -4589,6 +5023,32 @@ const docTemplate = `{
                 }
             }
         },
+        "requests.BulkMessageResend": {
+            "type": "object",
+            "required": [
+                "statuses"
+            ],
+            "properties": {
+                "statuses": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "requests.ContactGroupRename": {
+            "type": "object",
+            "required": [
+                "name"
+            ],
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "example": "Students"
+                }
+            }
+        },
         "requests.ContactItem": {
             "type": "object",
             "required": [
@@ -4601,6 +5061,16 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                },
+                "groups": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "Students",
+                        "Staff"
+                    ]
                 },
                 "name": {
                     "type": "string",
@@ -4646,6 +5116,16 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                },
+                "groups": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "Students",
+                        "Staff"
+                    ]
                 },
                 "name": {
                     "type": "string",
@@ -5031,6 +5511,19 @@ const docTemplate = `{
                 }
             }
         },
+        "requests.PhoneNumberUpdate": {
+            "type": "object",
+            "required": [
+                "phone_number"
+            ],
+            "properties": {
+                "phone_number": {
+                    "description": "PhoneNumber is the new E.164 phone number of the phone.",
+                    "type": "string",
+                    "example": "+18005550199"
+                }
+            }
+        },
         "requests.PhoneUpsert": {
             "type": "object",
             "required": [
@@ -5039,6 +5532,7 @@ const docTemplate = `{
                 "message_expiration_seconds",
                 "messages_per_minute",
                 "missed_call_auto_reply",
+                "name",
                 "phone_number",
                 "sim",
                 "unarchive_thread"
@@ -5075,6 +5569,11 @@ const docTemplate = `{
                 "missed_call_auto_reply": {
                     "type": "string",
                     "example": "e.g. This phone cannot receive calls. Please send an SMS instead."
+                },
+                "name": {
+                    "description": "Name is a friendly name for the phone. An empty string clears it.",
+                    "type": "string",
+                    "example": "SSIT front desk"
                 },
                 "phone_number": {
                     "type": "string",
@@ -5116,48 +5615,6 @@ const docTemplate = `{
                 "webhook_enabled": {
                     "type": "boolean",
                     "example": true
-                }
-            }
-        },
-        "requests.UserPaymentInvoice": {
-            "type": "object",
-            "required": [
-                "address",
-                "city",
-                "country",
-                "name",
-                "notes",
-                "state",
-                "zip_code"
-            ],
-            "properties": {
-                "address": {
-                    "type": "string",
-                    "example": "221B Baker Street, London"
-                },
-                "city": {
-                    "type": "string",
-                    "example": "Los Angeles"
-                },
-                "country": {
-                    "type": "string",
-                    "example": "US"
-                },
-                "name": {
-                    "type": "string",
-                    "example": "Acme Corp"
-                },
-                "notes": {
-                    "type": "string",
-                    "example": "Thank you for your business!"
-                },
-                "state": {
-                    "type": "string",
-                    "example": "CA"
-                },
-                "zip_code": {
-                    "type": "string",
-                    "example": "9800"
                 }
             }
         },
@@ -5311,6 +5768,60 @@ const docTemplate = `{
                 }
             }
         },
+        "responses.BulkMessageResendResponse": {
+            "type": "object",
+            "required": [
+                "data",
+                "message",
+                "status"
+            ],
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/responses.BulkMessageResendResult"
+                },
+                "message": {
+                    "type": "string",
+                    "example": "Request handled successfully"
+                },
+                "status": {
+                    "type": "string",
+                    "example": "success"
+                }
+            }
+        },
+        "responses.BulkMessageResendResult": {
+            "type": "object",
+            "required": [
+                "requeued"
+            ],
+            "properties": {
+                "requeued": {
+                    "type": "integer",
+                    "example": 12
+                }
+            }
+        },
+        "responses.BulkMessageResponse": {
+            "type": "object",
+            "required": [
+                "data",
+                "message",
+                "status"
+            ],
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/entities.BulkMessage"
+                },
+                "message": {
+                    "type": "string",
+                    "example": "Request handled successfully"
+                },
+                "status": {
+                    "type": "string",
+                    "example": "success"
+                }
+            }
+        },
         "responses.BulkMessagesResponse": {
             "type": "object",
             "required": [
@@ -5323,6 +5834,51 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/entities.BulkMessage"
+                    }
+                },
+                "message": {
+                    "type": "string",
+                    "example": "Request handled successfully"
+                },
+                "status": {
+                    "type": "string",
+                    "example": "success"
+                }
+            }
+        },
+        "responses.ContactGroupResponse": {
+            "type": "object",
+            "required": [
+                "data",
+                "message",
+                "status"
+            ],
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/entities.ContactGroup"
+                },
+                "message": {
+                    "type": "string",
+                    "example": "Request handled successfully"
+                },
+                "status": {
+                    "type": "string",
+                    "example": "success"
+                }
+            }
+        },
+        "responses.ContactGroupsResponse": {
+            "type": "object",
+            "required": [
+                "data",
+                "message",
+                "status"
+            ],
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/entities.ContactGroup"
                     }
                 },
                 "message": {
@@ -5686,27 +6242,6 @@ const docTemplate = `{
                 }
             }
         },
-        "responses.OkString": {
-            "type": "object",
-            "required": [
-                "data",
-                "message",
-                "status"
-            ],
-            "properties": {
-                "data": {
-                    "type": "string"
-                },
-                "message": {
-                    "type": "string",
-                    "example": "Request handled successfully"
-                },
-                "status": {
-                    "type": "string",
-                    "example": "success"
-                }
-            }
-        },
         "responses.PaymentRequired": {
             "type": "object",
             "required": [
@@ -5873,156 +6408,6 @@ const docTemplate = `{
             "properties": {
                 "data": {
                     "$ref": "#/definitions/entities.User"
-                },
-                "message": {
-                    "type": "string",
-                    "example": "Request handled successfully"
-                },
-                "status": {
-                    "type": "string",
-                    "example": "success"
-                }
-            }
-        },
-        "responses.UserSubscriptionPaymentsResponse": {
-            "type": "object",
-            "required": [
-                "data",
-                "message",
-                "status"
-            ],
-            "properties": {
-                "data": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "required": [
-                            "attributes",
-                            "id",
-                            "type"
-                        ],
-                        "properties": {
-                            "attributes": {
-                                "type": "object",
-                                "required": [
-                                    "billing_reason",
-                                    "card_brand",
-                                    "card_last_four",
-                                    "created_at",
-                                    "currency",
-                                    "currency_rate",
-                                    "discount_total",
-                                    "discount_total_formatted",
-                                    "discount_total_usd",
-                                    "refunded",
-                                    "refunded_amount",
-                                    "refunded_amount_formatted",
-                                    "refunded_amount_usd",
-                                    "refunded_at",
-                                    "status",
-                                    "status_formatted",
-                                    "subtotal",
-                                    "subtotal_formatted",
-                                    "subtotal_usd",
-                                    "tax",
-                                    "tax_formatted",
-                                    "tax_inclusive",
-                                    "tax_usd",
-                                    "total",
-                                    "total_formatted",
-                                    "total_usd",
-                                    "updated_at"
-                                ],
-                                "properties": {
-                                    "billing_reason": {
-                                        "type": "string"
-                                    },
-                                    "card_brand": {
-                                        "type": "string"
-                                    },
-                                    "card_last_four": {
-                                        "type": "string"
-                                    },
-                                    "created_at": {
-                                        "type": "string"
-                                    },
-                                    "currency": {
-                                        "type": "string"
-                                    },
-                                    "currency_rate": {
-                                        "type": "string"
-                                    },
-                                    "discount_total": {
-                                        "type": "integer"
-                                    },
-                                    "discount_total_formatted": {
-                                        "type": "string"
-                                    },
-                                    "discount_total_usd": {
-                                        "type": "integer"
-                                    },
-                                    "refunded": {
-                                        "type": "boolean"
-                                    },
-                                    "refunded_amount": {
-                                        "type": "integer"
-                                    },
-                                    "refunded_amount_formatted": {
-                                        "type": "string"
-                                    },
-                                    "refunded_amount_usd": {
-                                        "type": "integer"
-                                    },
-                                    "refunded_at": {},
-                                    "status": {
-                                        "type": "string"
-                                    },
-                                    "status_formatted": {
-                                        "type": "string"
-                                    },
-                                    "subtotal": {
-                                        "type": "integer"
-                                    },
-                                    "subtotal_formatted": {
-                                        "type": "string"
-                                    },
-                                    "subtotal_usd": {
-                                        "type": "integer"
-                                    },
-                                    "tax": {
-                                        "type": "integer"
-                                    },
-                                    "tax_formatted": {
-                                        "type": "string"
-                                    },
-                                    "tax_inclusive": {
-                                        "type": "boolean"
-                                    },
-                                    "tax_usd": {
-                                        "type": "integer"
-                                    },
-                                    "total": {
-                                        "type": "integer"
-                                    },
-                                    "total_formatted": {
-                                        "type": "string"
-                                    },
-                                    "total_usd": {
-                                        "type": "integer"
-                                    },
-                                    "updated_at": {
-                                        "type": "string"
-                                    }
-                                }
-                            },
-                            "id": {
-                                "type": "string"
-                            },
-                            "type": {
-                                "type": "string"
-                            }
-                        }
-                    }
                 },
                 "message": {
                     "type": "string",

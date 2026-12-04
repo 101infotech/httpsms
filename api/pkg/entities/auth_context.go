@@ -6,6 +6,7 @@ import "github.com/google/uuid"
 type AuthContext struct {
 	ID            UserID     `json:"id"`
 	PhoneAPIKeyID *uuid.UUID `json:"phone_api_key_id"`
+	PhoneIDs      []string   `json:"phone_ids"`
 	PhoneNumbers  []string   `json:"phone_numbers"`
 	Email         string     `json:"email"`
 }

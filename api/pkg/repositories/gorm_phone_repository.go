@@ -88,6 +88,144 @@ func (repository *gormPhoneRepository) LoadByID(ctx context.Context, userID enti
 	return phone, nil
 }
 
+// LoadByIDs loads phones by their IDs
+func (repository *gormPhoneRepository) LoadByIDs(ctx context.Context, userID entities.UserID, phoneIDs []string) (*[]entities.Phone, error) {
+	ctx, span := repository.tracer.Start(ctx)
+	defer span.End()
+
+	ids := make([]uuid.UUID, 0, len(phoneIDs))
+	for _, phoneID := range phoneIDs {
+		parsed, err := uuid.Parse(phoneID)
+		if err != nil {
+			continue
+		}
+		ids = append(ids, parsed)
+	}
+
+	phones := new([]entities.Phone)
+	if len(ids) == 0 {
+		return phones, nil
+	}
+
+	err := repository.db.WithContext(ctx).
+		Where("user_id = ?", userID).
+		Where("id IN ?", ids).
+		Order("created_at DESC").
+		Find(phones).Error
+	if err != nil {
+		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot load phones with IDs [%v] for user [%s]", ids, userID))
+	}
+
+	return phones, nil
+}
+
+const (
+	// mergeMessageThreadsForRenameSQL copies the last message fields from an old-number
+	// thread onto the existing new-number thread when the old thread is more recent.
+	mergeMessageThreadsForRenameSQL = `UPDATE message_threads AS target
+SET last_message_id = source.last_message_id,
+	last_message_content = source.last_message_content,
+	order_timestamp = source.order_timestamp,
+	status = source.status,
+	updated_at = source.updated_at
+FROM message_threads AS source
+WHERE target.user_id = ?
+	AND source.user_id = ?
+	AND target.owner = ?
+	AND source.owner = ?
+	AND target.contact = source.contact
+	AND source.order_timestamp > target.order_timestamp`
+
+	// deleteMergedMessageThreadsForRenameSQL removes old-number threads that have a
+	// matching new-number thread. Their last message fields were merged above.
+	deleteMergedMessageThreadsForRenameSQL = `DELETE FROM message_threads AS target
+USING message_threads AS source
+WHERE target.user_id = ?
+	AND source.user_id = ?
+	AND target.owner = ?
+	AND source.owner = ?
+	AND target.contact = source.contact`
+)
+
+// Rename updates the phone number and all references to it in a single transaction
+func (repository *gormPhoneRepository) Rename(ctx context.Context, userID entities.UserID, phoneID uuid.UUID, oldNumber string, newNumber string) error {
+	ctx, span := repository.tracer.Start(ctx)
+	defer span.End()
+
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		phone := tx.WithContext(ctx).
+			Model(&entities.Phone{}).
+			Where("user_id = ?", userID).
+			Where("id = ?", phoneID).
+			Updates(map[string]any{
+				"phone_number":          newNumber,
+				"previous_phone_number": oldNumber,
+				"updated_at":            time.Now().UTC(),
+			})
+		if phone.Error != nil {
+			return phone.Error
+		}
+		if phone.RowsAffected == 0 {
+			return stacktrace.PropagateWithCodef(gorm.ErrRecordNotFound, ErrCodeNotFound, "phone with ID [%s] for user [%s] does not exist", phoneID, userID)
+		}
+
+		if err := tx.WithContext(ctx).
+			Model(&entities.PhoneAPIKey{}).
+			Where("user_id = ?", userID).
+			Where("array_position(phone_ids, ?) IS NOT NULL", phoneID.String()).
+			UpdateColumn("phone_numbers", gorm.Expr("array_replace(phone_numbers, ?, ?)", oldNumber, newNumber)).
+			Error; err != nil {
+			return err
+		}
+
+		if err := tx.WithContext(ctx).
+			Model(&entities.Message{}).
+			Where("user_id = ?", userID).
+			Where("owner = ?", oldNumber).
+			UpdateColumn("owner", newNumber).
+			Error; err != nil {
+			return err
+		}
+
+		if err := tx.WithContext(ctx).Exec(
+			mergeMessageThreadsForRenameSQL,
+			userID,
+			userID,
+			newNumber,
+			oldNumber,
+		).Error; err != nil {
+			return err
+		}
+
+		if err := tx.WithContext(ctx).Exec(
+			deleteMergedMessageThreadsForRenameSQL,
+			userID,
+			userID,
+			oldNumber,
+			newNumber,
+		).Error; err != nil {
+			return err
+		}
+
+		if err := tx.WithContext(ctx).
+			Model(&entities.MessageThread{}).
+			Where("user_id = ?", userID).
+			Where("owner = ?", oldNumber).
+			UpdateColumn("owner", newNumber).
+			Error; err != nil {
+			return err
+		}
+
+		return nil
+	})
+	if err != nil {
+		return repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot rename phone with ID [%s] from [%s] to [%s] for user [%s]", phoneID, oldNumber, newNumber, userID))
+	}
+
+	repository.cache.Clear()
+	return nil
+}
+
 // Delete an entities.Phone
 func (repository *gormPhoneRepository) Delete(ctx context.Context, userID entities.UserID, phoneID uuid.UUID) error {
 	ctx, span := repository.tracer.Start(ctx)

@@ -21,6 +21,7 @@ import (
 	"github.com/dustin/go-humanize"
 	"github.com/jszwec/csvutil"
 	"github.com/nyaruka/phonenumbers"
+	"github.com/thedevsaddam/govalidator"
 )
 
 // BulkMessageHandlerValidator validates models used in handlers.BillingHandler
@@ -45,6 +46,108 @@ func NewBulkMessageHandlerValidator(
 		userService:  userService,
 		phoneService: phoneService,
 	}
+}
+
+var bulkMessageStatuses = []string{
+	string(entities.MessageStatusPending),
+	string(entities.MessageStatusScheduled),
+	string(entities.MessageStatusSending),
+	string(entities.MessageStatusSent),
+	string(entities.MessageStatusDelivered),
+	string(entities.MessageStatusFailed),
+	string(entities.MessageStatusExpired),
+}
+
+// ValidateIndex validates the requests.BulkMessageIndex request
+func (v *BulkMessageHandlerValidator) ValidateIndex(_ context.Context, request requests.BulkMessageIndex) url.Values {
+	valid := govalidator.New(govalidator.Options{
+		Data: &request,
+		Rules: govalidator.MapData{
+			"skip": []string{
+				"required",
+				"numeric",
+				"numeric_between:0,",
+			},
+			"limit": []string{
+				"required",
+				"numeric",
+				"numeric_between:1,100",
+			},
+		},
+	})
+	return valid.ValidateStruct()
+}
+
+// ValidateMessagesIndex validates the requests.BulkMessageMessagesIndex request
+func (v *BulkMessageHandlerValidator) ValidateMessagesIndex(_ context.Context, request requests.BulkMessageMessagesIndex) url.Values {
+	valid := govalidator.New(govalidator.Options{
+		Data: &request,
+		Rules: govalidator.MapData{
+			"skip": []string{
+				"required",
+				"numeric",
+				"numeric_between:0,",
+			},
+			"limit": []string{
+				"required",
+				"numeric",
+				"numeric_between:1,100",
+			},
+		},
+	})
+
+	errors := valid.ValidateStruct()
+	if request.Status != "" && !containsStatus(bulkMessageStatuses, request.Status) {
+		errors.Add("status", fmt.Sprintf("the status field must be one of [%s]", strings.Join(bulkMessageStatuses, ", ")))
+	}
+	return errors
+}
+
+// ValidateResend validates the requests.BulkMessageResend request
+func (v *BulkMessageHandlerValidator) ValidateResend(_ context.Context, request requests.BulkMessageResend) url.Values {
+	valid := govalidator.New(govalidator.Options{
+		Data: &request,
+		Rules: govalidator.MapData{
+			"statuses": []string{
+				"required",
+				multipleInRule + ":" + strings.Join([]string{
+					string(entities.MessageStatusFailed),
+					string(entities.MessageStatusExpired),
+				}, ","),
+			},
+		},
+	})
+	return valid.ValidateStruct()
+}
+
+// ValidateRequestID validates a bulk message campaign request ID
+func (v *BulkMessageHandlerValidator) ValidateRequestID(_ context.Context, requestID string) url.Values {
+	errors := url.Values{}
+	requestID = strings.TrimSpace(requestID)
+
+	if requestID == "" {
+		errors.Add("request_id", "the request_id field is required")
+		return errors
+	}
+
+	if !strings.HasPrefix(requestID, "bulk-") {
+		errors.Add("request_id", "the request_id field must start with [bulk-]")
+	}
+
+	if len(requestID) > 255 {
+		errors.Add("request_id", "the request_id field must be at most 255 characters")
+	}
+
+	return errors
+}
+
+func containsStatus(statuses []string, status string) bool {
+	for _, item := range statuses {
+		if item == status {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidateStore validates the requests.BillingUsageHistory request

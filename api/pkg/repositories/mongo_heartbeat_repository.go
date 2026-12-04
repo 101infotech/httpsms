@@ -127,3 +127,24 @@ func (repository *mongoHeartbeatRepository) DeleteAllForUser(ctx context.Context
 
 	return nil
 }
+
+func (repository *mongoHeartbeatRepository) UpdateOwner(ctx context.Context, userID entities.UserID, oldNumber string, newNumber string) error {
+	ctx, span := repository.tracer.Start(ctx)
+	defer span.End()
+
+	ctx, cancel := context.WithTimeout(ctx, dbOperationDuration)
+	defer cancel()
+
+	filter := bson.D{
+		{Key: "user_id", Value: string(userID)},
+		{Key: "owner", Value: oldNumber},
+	}
+	update := bson.D{{Key: "$set", Value: bson.D{{Key: "owner", Value: newNumber}}}}
+
+	_, err := repository.collection.UpdateMany(ctx, filter, update)
+	if err != nil {
+		return repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot update heartbeats from owner [%s] to [%s] for user [%s]", oldNumber, newNumber, userID))
+	}
+
+	return nil
+}

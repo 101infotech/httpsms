@@ -22,11 +22,31 @@ data class ResponsePhone (
     }
 }
 
+data class ResponsePhones (
+    val data: List<Phone>?,
+    val message: String,
+    val status: String,
+) {
+    companion object {
+        fun fromJson(json: String) = Klaxon().parse<ResponsePhones>(json)
+    }
+}
+
 data class Phone (
     val id: String,
 
     @Json(name = "user_id")
     val userID: String,
+
+    @Json(name = "phone_number")
+    val phoneNumber: String? = null,
+
+    @Json(name = "previous_phone_number")
+    val previousPhoneNumber: String? = null,
+
+    val sim: String? = null,
+
+    val name: String? = null,
 )
 
 data class Message (

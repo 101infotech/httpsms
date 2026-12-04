@@ -44,6 +44,26 @@ func (repository *gormHeartbeatRepository) DeleteAllForUser(ctx context.Context,
 	return nil
 }
 
+// UpdateOwner updates the owner of all heartbeats for a user
+func (repository *gormHeartbeatRepository) UpdateOwner(ctx context.Context, userID entities.UserID, oldNumber string, newNumber string) error {
+	ctx, span := repository.tracer.Start(ctx)
+	defer span.End()
+
+	ctx, cancel := context.WithTimeout(ctx, dbOperationDuration)
+	defer cancel()
+
+	err := repository.db.WithContext(ctx).
+		Model(&entities.Heartbeat{}).
+		Where("user_id = ?", userID).
+		Where("owner = ?", oldNumber).
+		UpdateColumn("owner", newNumber).Error
+	if err != nil {
+		return repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot update heartbeats from owner [%s] to [%s] for user [%s]", oldNumber, newNumber, userID))
+	}
+
+	return nil
+}
+
 func (repository *gormHeartbeatRepository) Last(ctx context.Context, userID entities.UserID, owner string) (*entities.Heartbeat, error) {
 	ctx, span := repository.tracer.Start(ctx)
 	defer span.End()

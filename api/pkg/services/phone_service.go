@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -19,13 +20,18 @@ import (
 	"github.com/NdoleStudio/httpsms/pkg/telemetry"
 )
 
+// ErrPhoneNumberAlreadyExists is returned when a user already has another phone with the requested number.
+var ErrPhoneNumberAlreadyExists = errors.New("phone number already exists")
+
 // PhoneService is handles phone requests
 type PhoneService struct {
 	service
-	logger     telemetry.Logger
-	tracer     telemetry.Tracer
-	repository repositories.PhoneRepository
-	dispatcher *EventDispatcher
+	logger                     telemetry.Logger
+	tracer                     telemetry.Tracer
+	repository                 repositories.PhoneRepository
+	heartbeatRepository        repositories.HeartbeatRepository
+	heartbeatMonitorRepository repositories.HeartbeatMonitorRepository
+	dispatcher                 *EventDispatcher
 }
 
 // NewPhoneService creates a new PhoneService
@@ -33,13 +39,17 @@ func NewPhoneService(
 	logger telemetry.Logger,
 	tracer telemetry.Tracer,
 	repository repositories.PhoneRepository,
+	heartbeatRepository repositories.HeartbeatRepository,
+	heartbeatMonitorRepository repositories.HeartbeatMonitorRepository,
 	dispatcher *EventDispatcher,
 ) (s *PhoneService) {
 	return &PhoneService{
-		logger:     logger.WithService(fmt.Sprintf("%T", s)),
-		tracer:     tracer,
-		dispatcher: dispatcher,
-		repository: repository,
+		logger:                     logger.WithService(fmt.Sprintf("%T", s)),
+		tracer:                     tracer,
+		dispatcher:                 dispatcher,
+		repository:                 repository,
+		heartbeatRepository:        heartbeatRepository,
+		heartbeatMonitorRepository: heartbeatMonitorRepository,
 	}
 }
 
@@ -82,6 +92,25 @@ func (service *PhoneService) Index(ctx context.Context, authUser entities.AuthCo
 	}
 
 	ctxLogger.Info(fmt.Sprintf("fetched [%d] phones with prams [%+#v]", len(*phones), params))
+	return phones, nil
+}
+
+// IndexByPhoneAPIKey fetches the phones linked to the phone API key in the auth context.
+func (service *PhoneService) IndexByPhoneAPIKey(ctx context.Context, authUser entities.AuthContext) (*[]entities.Phone, error) {
+	ctx, span := service.tracer.Start(ctx)
+	defer span.End()
+
+	if authUser.PhoneAPIKeyID == nil || len(authUser.PhoneIDs) == 0 {
+		phones := make([]entities.Phone, 0)
+		return &phones, nil
+	}
+
+	phones, err := service.repository.LoadByIDs(ctx, authUser.ID, authUser.PhoneIDs)
+	if err != nil {
+		return nil, service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "could not fetch phones for phone API key [%s]", authUser.PhoneAPIKeyID))
+	}
+
+	service.tracer.CtxLogger(service.logger, span).Info(fmt.Sprintf("fetched [%d] phones for phone API key [%s]", len(*phones), authUser.PhoneAPIKeyID))
 	return phones, nil
 }
 
@@ -148,6 +177,65 @@ func (service *PhoneService) Upsert(ctx context.Context, params *PhoneUpsertPara
 		FcmToken:              params.FcmToken,
 		SIM:                   params.SIM,
 		MessageSendScheduleID: params.MessageSendScheduleID,
+	})
+}
+
+// PhoneNumberUpdateParams are the parameters for renaming a phone number.
+type PhoneNumberUpdateParams struct {
+	Source      string
+	UserID      entities.UserID
+	PhoneID     uuid.UUID
+	PhoneNumber *phonenumbers.PhoneNumber
+}
+
+// UpdatePhoneNumber updates the phone number and all data that references the old number.
+func (service *PhoneService) UpdatePhoneNumber(ctx context.Context, params *PhoneNumberUpdateParams) (*entities.Phone, error) {
+	ctx, span, ctxLogger := service.tracer.StartWithLogger(ctx, service.logger)
+	defer span.End()
+
+	phone, err := service.repository.LoadByID(ctx, params.UserID, params.PhoneID)
+	if err != nil {
+		return nil, service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot load phone with ID [%s] for user [%s]", params.PhoneID, params.UserID))
+	}
+
+	newNumber := phonenumbers.Format(params.PhoneNumber, phonenumbers.E164)
+	oldNumber := phone.PhoneNumber
+	if newNumber == oldNumber {
+		return phone, nil
+	}
+
+	existing, err := service.repository.Load(ctx, params.UserID, newNumber)
+	if err == nil && existing.ID != params.PhoneID {
+		return nil, service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(ErrPhoneNumberAlreadyExists, "phone number [%s] already exists for user [%s]", newNumber, params.UserID))
+	}
+	if err != nil && stacktrace.GetCode(err) != repositories.ErrCodeNotFound {
+		return nil, service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot check if phone number [%s] exists for user [%s]", newNumber, params.UserID))
+	}
+
+	if err = service.repository.Rename(ctx, params.UserID, params.PhoneID, oldNumber, newNumber); err != nil {
+		return nil, service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot rename phone with ID [%s] from [%s] to [%s] for user [%s]", params.PhoneID, oldNumber, newNumber, params.UserID))
+	}
+
+	// Heartbeats live in a dedicated database, so they can only be updated after
+	// the main transaction commits. A failure here must not fail the rename.
+	if err = service.heartbeatRepository.UpdateOwner(ctx, params.UserID, oldNumber, newNumber); err != nil {
+		ctxLogger.Error(stacktrace.Propagatef(err, "cannot rename heartbeats from [%s] to [%s] for user [%s]", oldNumber, newNumber, params.UserID))
+	}
+
+	if err = service.heartbeatMonitorRepository.UpdateOwner(ctx, params.UserID, oldNumber, newNumber); err != nil {
+		ctxLogger.Error(stacktrace.Propagatef(err, "cannot rename heartbeat monitors from [%s] to [%s] for user [%s]", oldNumber, newNumber, params.UserID))
+	}
+
+	phone.PhoneNumber = newNumber
+	phone.PreviousPhoneNumber = &oldNumber
+	phone.UpdatedAt = time.Now().UTC()
+	ctxLogger.Info(fmt.Sprintf("renamed phone with ID [%s] from [%s] to [%s] for user [%s]", params.PhoneID, oldNumber, newNumber, params.UserID))
+
+	return phone, service.dispatchPhoneUpdatedEvent(ctx, phone, &PhoneFCMTokenParams{
+		Source:   params.Source,
+		UserID:   params.UserID,
+		SIM:      phone.SIM,
+		FcmToken: phone.FcmToken,
 	})
 }
 

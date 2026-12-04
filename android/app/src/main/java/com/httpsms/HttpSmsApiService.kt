@@ -62,6 +62,34 @@ class HttpSmsApiService(private val apiKey: String, private val baseURL: URI) {
         return null
     }
 
+    fun getMyPhones(): List<Phone>? {
+        val request: Request = Request.Builder()
+            .url(resolveURL("/v1/phones/me"))
+            .header(apiKeyHeader, apiKey)
+            .header(clientVersionHeader, BuildConfig.VERSION_NAME)
+            .build()
+
+        return try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    Timber.e("error response [${response.body?.string()}] with code [${response.code}] while fetching phones")
+                    return null
+                }
+
+                val body = response.body?.string()
+                if (body == null) {
+                    Timber.e("cannot decode empty response while fetching phones")
+                    return null
+                }
+
+                ResponsePhones.fromJson(body)?.data
+            }
+        } catch (e: Exception) {
+            Timber.e(e, "Exception while fetching phones")
+            null
+        }
+    }
+
     fun sendDeliveredEvent(messageId: String, timestamp: String): Boolean {
         return sendEvent(messageId, "DELIVERED", timestamp)
     }
