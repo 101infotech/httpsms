@@ -159,8 +159,6 @@ export default defineNuxtConfig({
       appDownloadUrl:
         process.env.APP_DOWNLOAD_URL || 'https://apk.httpsms.com/HttpSms.apk',
       appEnv: process.env.APP_ENV || 'production',
-      checkoutUrl: process.env.CHECKOUT_URL || '',
-      enterpriseCheckoutUrl: process.env.ENTERPRISE_CHECKOUT_URL || '',
       cloudflareTurnstileSiteKey:
         process.env.CLOUDFLARE_TURNSTILE_SITE_KEY || '',
       pusherKey: process.env.PUSHER_KEY || '',
@@ -168,7 +166,6 @@ export default defineNuxtConfig({
       firebaseApiKey: process.env.FIREBASE_API_KEY || '',
       firebaseAuthDomain: process.env.FIREBASE_AUTH_DOMAIN || '',
       firebaseProjectId: process.env.FIREBASE_PROJECT_ID || '',
-      firebaseStorageBucket: process.env.FIREBASE_STORAGE_BUCKET || '',
       firebaseMessagingSenderId: process.env.FIREBASE_MESSAGING_SENDER_ID || '',
       firebaseAppId: process.env.FIREBASE_APP_ID || '',
       firebaseMeasurementId: process.env.FIREBASE_MEASUREMENT_ID || '',
