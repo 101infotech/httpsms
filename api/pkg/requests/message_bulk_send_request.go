@@ -26,6 +26,10 @@ type MessageBulkSend struct {
 
 	// RequestID is an optional parameter used to track a request from the client's perspective
 	RequestID string `json:"request_id" example:"153554b5-ae44-44a0-8f4f-7bbac5657ad4" validate:"optional"`
+
+	// SendAt schedules the first batch. When it is empty or in the past the messages start sending right away.
+	// Batches of 15 then follow at the phone's send rate.
+	SendAt *time.Time `json:"send_at" example:"2026-12-19T09:00:00+05:45" validate:"optional"`
 }
 
 // Sanitize sets defaults to MessageReceive

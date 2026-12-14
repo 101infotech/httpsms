@@ -3,6 +3,8 @@ import {
   mdiAccountGroupOutline,
   mdiAlertCircleOutline,
   mdiArrowLeft,
+  mdiCalendarClock,
+  mdiCancel,
   mdiClockOutline,
   mdiMicrosoftExcel,
   mdiOpenInNew,
@@ -160,13 +162,61 @@ const smsInfo = computed(() => {
   return { length, parts, encoding: gsm7 ? 'GSM-7' : 'UCS-2' }
 })
 
+// Scheduling: send later at a chosen local date and time (up to 30 days ahead).
+const MAX_SCHEDULE_DAYS = 30
+const scheduleLater = ref(false)
+const scheduleAt = ref('')
+
+function toLocalInputValue(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+const scheduleMin = computed(() => toLocalInputValue(new Date()))
+const scheduleMax = computed(() =>
+  toLocalInputValue(new Date(Date.now() + MAX_SCHEDULE_DAYS * 86400000)),
+)
+
+const scheduledDate = computed<Date | null>(() => {
+  if (!scheduleLater.value || !scheduleAt.value) return null
+  const date = new Date(scheduleAt.value)
+  return Number.isNaN(date.getTime()) ? null : date
+})
+
+const scheduleError = computed(() => {
+  if (!scheduleLater.value) return ''
+  if (!scheduledDate.value) return 'Pick the date and time to start sending.'
+  if (scheduledDate.value.getTime() < Date.now() + 60000)
+    return 'Pick a time at least a minute from now.'
+  if (scheduledDate.value.getTime() > Date.now() + MAX_SCHEDULE_DAYS * 86400000)
+    return `You can schedule up to ${MAX_SCHEDULE_DAYS} days ahead.`
+  return ''
+})
+
+watch(scheduleLater, (enabled) => {
+  if (enabled && !scheduleAt.value) {
+    scheduleAt.value = toLocalInputValue(new Date(Date.now() + 3600000))
+  }
+})
+
+function formatSchedule(date: Date | string): string {
+  return new Date(date).toLocaleString(undefined, {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}
+
 const canSend = computed(
   () =>
     composeFrom.value !== '' &&
     recipients.value.valid.length > 0 &&
     composeContent.value.trim().length > 0 &&
     !sendingCompose.value &&
-    !resolvingGroups.value,
+    !resolvingGroups.value &&
+    !scheduleError.value,
 )
 
 // GSM-7 basic and extension character sets used to estimate SMS segments.
@@ -335,6 +385,7 @@ async function sendCompose() {
             to: chunks[index],
             content: composeContent.value,
             request_id: requestId,
+            send_at: scheduledDate.value?.toISOString(),
           },
         },
       )
@@ -350,9 +401,14 @@ async function sendCompose() {
       message:
         missed > 0
           ? `${sent} of ${recipientsToSend.length} messages added to the queue. ${missed} could not be saved; check the campaign before sending again.`
-          : `${sent} messages added to the queue`,
+          : scheduledDate.value
+            ? `${sent} messages scheduled to start ${formatSchedule(scheduledDate.value)}`
+            : `${sent} messages added to the queue`,
       type: missed > 0 ? 'error' : 'success',
     })
+    scheduleLater.value = false
+    scheduleAt.value = ''
+    void fetchCampaigns(true)
   } catch (error: unknown) {
     notificationsStore.addNotification({
       message: getApiErrorMessage(
@@ -418,6 +474,57 @@ async function loadMoreCampaigns() {
   )
     return
   await fetchCampaigns(false)
+}
+
+// Campaigns with batches that have not gone out yet can be cancelled.
+const cancelDialog = ref(false)
+const cancelCampaign = ref<EntitiesBulkMessage | null>(null)
+const cancelling = ref(false)
+
+function hasUnsentBatches(campaign: EntitiesBulkMessage): boolean {
+  return Boolean(campaign.next_batch_at)
+}
+
+function isScheduledForLater(campaign: EntitiesBulkMessage): boolean {
+  return (
+    Boolean(campaign.next_batch_at) &&
+    campaign.delivered_count +
+      campaign.sent_count +
+      campaign.scheduled_count ===
+      0 &&
+    new Date(campaign.next_batch_at as string).getTime() > Date.now() + 60000
+  )
+}
+
+function openCancelCampaign(campaign: EntitiesBulkMessage) {
+  cancelCampaign.value = campaign
+  cancelDialog.value = true
+}
+
+async function confirmCancelCampaign() {
+  if (!cancelCampaign.value || cancelling.value) return
+  cancelling.value = true
+  try {
+    const api = useApi()
+    const response = await api<{ message: string }>(
+      `/v1/bulk-messages/${encodeURIComponent(cancelCampaign.value.request_id)}/cancel`,
+      { method: 'POST' },
+    )
+    notificationsStore.addNotification({
+      message: response.message,
+      type: 'success',
+    })
+    cancelDialog.value = false
+    cancelCampaign.value = null
+    await fetchCampaigns(true)
+  } catch (error: unknown) {
+    notificationsStore.addNotification({
+      message: getApiErrorMessage(error, 'Error while cancelling the campaign'),
+      type: 'error',
+    })
+  } finally {
+    cancelling.value = false
+  }
 }
 
 function openResendCampaign(campaign: EntitiesBulkMessage) {
@@ -712,15 +819,44 @@ onMounted(async () => {
                       </span>
                     </div>
 
+                    <div class="d-flex flex-wrap align-center ga-4 mt-4">
+                      <VSwitch
+                        v-model="scheduleLater"
+                        color="primary"
+                        label="Send later"
+                        density="compact"
+                        inset
+                        hide-details
+                      />
+                      <VTextField
+                        v-if="scheduleLater"
+                        v-model="scheduleAt"
+                        type="datetime-local"
+                        label="Start sending at"
+                        variant="outlined"
+                        density="compact"
+                        color="primary"
+                        :min="scheduleMin"
+                        :max="scheduleMax"
+                        :prepend-inner-icon="mdiCalendarClock"
+                        :error-messages="scheduleError ? [scheduleError] : []"
+                        style="max-width: 280px"
+                      />
+                    </div>
+
                     <div class="d-flex flex-wrap align-center ga-2 mt-5">
                       <VBtn
                         color="primary"
                         size="large"
-                        :prepend-icon="mdiSendCheck"
+                        :prepend-icon="
+                          scheduleLater ? mdiCalendarClock : mdiSendCheck
+                        "
                         :disabled="!canSend"
                         @click="openConfirmSend"
                       >
-                        Send Messages
+                        {{
+                          scheduleLater ? 'Schedule Messages' : 'Send Messages'
+                        }}
                       </VBtn>
                       <VProgressLinear
                         v-if="sendingCompose"
@@ -882,6 +1018,32 @@ onMounted(async () => {
                         Created {{ formatTimestamp(campaign.created_at) }} ·
                         {{ campaign.total }} messages
                       </div>
+                      <div
+                        v-if="hasUnsentBatches(campaign)"
+                        class="d-flex align-center ga-1 mt-1 text-body-medium"
+                      >
+                        <VIcon
+                          :icon="mdiCalendarClock"
+                          size="16"
+                          color="primary"
+                        />
+                        <span v-if="isScheduledForLater(campaign)">
+                          Scheduled to start
+                          <strong>{{
+                            formatSchedule(campaign.next_batch_at as string)
+                          }}</strong>
+                        </span>
+                        <span v-else>
+                          Sending in batches · last batch due
+                          {{ formatSchedule(campaign.last_batch_at as string) }}
+                        </span>
+                      </div>
+                      <div
+                        v-if="campaign.cancelled_count"
+                        class="text-body-medium text-medium-emphasis mt-1"
+                      >
+                        {{ campaign.cancelled_count }} cancelled
+                      </div>
                     </div>
                     <div class="d-flex flex-wrap ga-2">
                       <VBtn
@@ -901,6 +1063,16 @@ onMounted(async () => {
                         @click="openResendCampaign(campaign)"
                       >
                         Resend failed ({{ campaignFailedCount(campaign) }})
+                      </VBtn>
+                      <VBtn
+                        v-if="hasUnsentBatches(campaign)"
+                        color="warning"
+                        variant="tonal"
+                        rounded="pill"
+                        :prepend-icon="mdiCancel"
+                        @click="openCancelCampaign(campaign)"
+                      >
+                        Cancel unsent
                       </VBtn>
                     </div>
                   </div>
@@ -929,12 +1101,17 @@ onMounted(async () => {
 
     <VDialog v-model="confirmSendDialog" max-width="480" opacity="0.9">
       <VCard>
-        <VCardTitle>Send bulk messages?</VCardTitle>
+        <VCardTitle>{{
+          scheduledDate ? 'Schedule bulk messages?' : 'Send bulk messages?'
+        }}</VCardTitle>
         <VCardText class="text-medium-emphasis">
           Send to
           <strong>{{ recipients.valid.length }} recipients</strong>
           from
-          <strong>{{ fromLabel }}</strong>? They go out in
+          <strong>{{ fromLabel }}</strong><template v-if="scheduledDate">
+            starting
+            <strong>{{ formatSchedule(scheduledDate) }}</strong></template
+          >? They go out in
           {{ pluralize(batchPlan.batches, 'batch', 'batches') }} of up to
           {{ BULK_BATCH_SIZE }}, taking about
           <strong>{{ formatDuration(batchPlan.durationMinutes) }}</strong>.
@@ -949,7 +1126,7 @@ onMounted(async () => {
             :disabled="sendingCompose"
             @click="sendCompose"
           >
-            Send Messages
+            {{ scheduledDate ? 'Schedule Messages' : 'Send Messages' }}
           </VBtn>
           <VSpacer />
           <VBtn
@@ -959,6 +1136,40 @@ onMounted(async () => {
             @click="confirmSendDialog = false"
           >
             Cancel
+          </VBtn>
+        </VCardActions>
+      </VCard>
+    </VDialog>
+
+    <VDialog v-model="cancelDialog" max-width="480" opacity="0.9">
+      <VCard>
+        <VCardTitle>Cancel unsent messages?</VCardTitle>
+        <VCardText class="text-medium-emphasis">
+          Cancel the messages of
+          <strong v-if="cancelCampaign">{{
+            cleanCampaignName(cancelCampaign.request_id)
+          }}</strong>
+          that have not gone out yet? Messages already sent to the phone are not
+          affected. This cannot be undone.
+        </VCardText>
+        <VCardActions class="pb-4">
+          <VBtn
+            color="warning"
+            variant="flat"
+            :prepend-icon="mdiCancel"
+            :loading="cancelling"
+            :disabled="cancelling"
+            @click="confirmCancelCampaign"
+          >
+            Cancel unsent
+          </VBtn>
+          <VSpacer />
+          <VBtn
+            variant="text"
+            :disabled="cancelling"
+            @click="cancelDialog = false"
+          >
+            Keep sending
           </VBtn>
         </VCardActions>
       </VCard>

@@ -17,6 +17,7 @@ func TestMongoContactFilter_ScopesByUserAndSearchesContactFields(t *testing.T) {
 		{Key: "user_id", Value: "user-1"},
 		{Key: "$or", Value: bson.A{
 			bson.D{{Key: "name", Value: bson.Regex{Pattern: "Alice", Options: "i"}}},
+			bson.D{{Key: "business_name", Value: bson.Regex{Pattern: "Alice", Options: "i"}}},
 			bson.D{{Key: "emails", Value: bson.Regex{Pattern: "Alice", Options: "i"}}},
 			bson.D{{Key: "phone_numbers", Value: bson.Regex{Pattern: "Alice", Options: "i"}}},
 		}},
@@ -43,6 +44,7 @@ func TestMongoContactFilter_FiltersByExactGroup(t *testing.T) {
 		{Key: "groups", Value: "Students"},
 		{Key: "$or", Value: bson.A{
 			bson.D{{Key: "name", Value: bson.Regex{Pattern: "Alice", Options: "i"}}},
+			bson.D{{Key: "business_name", Value: bson.Regex{Pattern: "Alice", Options: "i"}}},
 			bson.D{{Key: "emails", Value: bson.Regex{Pattern: "Alice", Options: "i"}}},
 			bson.D{{Key: "phone_numbers", Value: bson.Regex{Pattern: "Alice", Options: "i"}}},
 		}},
@@ -57,6 +59,7 @@ func TestMongoContactFilter_TreatsSearchAsLiteralText(t *testing.T) {
 		{Key: "user_id", Value: "user-1"},
 		{Key: "$or", Value: bson.A{
 			bson.D{{Key: "name", Value: expectedExpression}},
+			bson.D{{Key: "business_name", Value: expectedExpression}},
 			bson.D{{Key: "emails", Value: expectedExpression}},
 			bson.D{{Key: "phone_numbers", Value: expectedExpression}},
 		}},

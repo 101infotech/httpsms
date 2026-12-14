@@ -295,6 +295,7 @@ func mongoContactFilter(userID entities.UserID, query string, group string) bson
 	expression := bson.Regex{Pattern: regexp.QuoteMeta(query), Options: "i"}
 	return append(filter, bson.E{Key: "$or", Value: bson.A{
 		bson.D{{Key: "name", Value: expression}},
+		bson.D{{Key: "business_name", Value: expression}},
 		bson.D{{Key: "emails", Value: expression}},
 		bson.D{{Key: "phone_numbers", Value: expression}},
 	}})

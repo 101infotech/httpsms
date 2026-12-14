@@ -670,8 +670,9 @@ func (service *MessageService) SendBulkMessages(ctx context.Context, params []Me
 
 // PlanBulkDispatch returns a release time for each of count bulk messages from owner.
 // Messages are grouped into batches of entities.BulkBatchSize, one batch per entities.BulkBatchInterval,
-// and new batches continue after the latest batch for the same phone (topping it up if it has room).
-func (service *MessageService) PlanBulkDispatch(ctx context.Context, userID entities.UserID, owner string, count int) ([]time.Time, error) {
+// starting at startAt (or now when startAt is nil or in the past). Slots already planned for the same
+// phone are skipped (or topped up when they have room), so campaigns never share or crowd a slot.
+func (service *MessageService) PlanBulkDispatch(ctx context.Context, userID entities.UserID, owner string, count int, startAt *time.Time) ([]time.Time, error) {
 	ctx, span := service.tracer.Start(ctx)
 	defer span.End()
 
@@ -679,36 +680,69 @@ func (service *MessageService) PlanBulkDispatch(ctx context.Context, userID enti
 	interval := entities.BulkBatchInterval(messagesPerMinute)
 
 	now := time.Now().UTC()
-	start, alreadyInFirst := now, 0
-	last, err := service.repository.LastBatch(ctx, userID, owner)
+	desired := now
+	if startAt != nil && startAt.UTC().After(now) {
+		desired = startAt.UTC()
+	}
+
+	existing, err := service.repository.BatchesFrom(ctx, userID, owner, desired.Add(-interval))
 	if err != nil {
 		return nil, service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot plan bulk batches for owner [%s]", owner))
 	}
-	if last != nil {
-		// Top up the phone's last batch if it is not full and not about to be released
-		// (a web send arrives in chunks, and each chunk would otherwise leave a part-filled batch).
-		// Otherwise start after it, even if it is already due or released, so batches never share a slot.
-		if !last.Released && last.Size < entities.BulkBatchSize && last.DispatchAt.After(now.Add(bulkTopUpMargin)) {
-			start, alreadyInFirst = last.DispatchAt, last.Size
-		} else if last.DispatchAt.Add(interval).After(start) {
-			start = last.DispatchAt.Add(interval)
-		}
-	}
 
-	return planBulkBatches(start, interval, count, alreadyInFirst), nil
+	return planBulkBatches(desired, interval, count, existing, now), nil
 }
 
 // bulkTopUpMargin keeps the planner from topping up a batch the worker is about to release.
 const bulkTopUpMargin = 15 * time.Second
 
-// planBulkBatches spreads count messages into batches of entities.BulkBatchSize starting at start, one batch per
-// interval. alreadyInFirst messages are already planned in the first batch, so it only takes the rest.
-func planBulkBatches(start time.Time, interval time.Duration, count int, alreadyInFirst int) []time.Time {
-	times := make([]time.Time, count)
-	for index := range times {
-		times[index] = start.Add(time.Duration((index+alreadyInFirst)/entities.BulkBatchSize) * interval)
+// planBulkBatches assigns count messages to batch slots starting at desired, one slot per interval,
+// keeping every slot at least interval away from the existing slots of the phone. An existing slot that
+// has not been released, has room, is not before desired and is not about to be released is topped up.
+func planBulkBatches(desired time.Time, interval time.Duration, count int, existing []repositories.BulkBatch, now time.Time) []time.Time {
+	times := make([]time.Time, 0, count)
+	next := 0 // index of the first existing slot that can still conflict
+	slot := desired
+	for len(times) < count {
+		for next < len(existing) && !existing[next].DispatchAt.After(slot.Add(-interval)) {
+			next++
+		}
+
+		if next < len(existing) && existing[next].DispatchAt.Before(slot.Add(interval)) {
+			batch := existing[next]
+			if !batch.Released && batch.Size < entities.BulkBatchSize && !batch.DispatchAt.Before(desired) && batch.DispatchAt.After(now.Add(bulkTopUpMargin)) {
+				room := entities.BulkBatchSize - batch.Size
+				for room > 0 && len(times) < count {
+					times = append(times, batch.DispatchAt)
+					room--
+				}
+			}
+			slot = batch.DispatchAt.Add(interval)
+			next++
+			continue
+		}
+
+		for size := 0; size < entities.BulkBatchSize && len(times) < count; size++ {
+			times = append(times, slot)
+		}
+		slot = slot.Add(interval)
 	}
 	return times
+}
+
+// CancelBulkMessages cancels the messages of a bulk campaign that have not been released to a phone yet
+// and returns how many were cancelled. Messages already on a phone are not affected.
+func (service *MessageService) CancelBulkMessages(ctx context.Context, userID entities.UserID, requestID string) (int64, error) {
+	ctx, span, ctxLogger := service.tracer.StartWithLogger(ctx, service.logger)
+	defer span.End()
+
+	cancelled, err := service.repository.CancelBulkMessages(ctx, userID, requestID)
+	if err != nil {
+		return 0, service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot cancel bulk message [%s]", requestID))
+	}
+
+	ctxLogger.Info(fmt.Sprintf("cancelled [%d] unsent messages of bulk message [%s] for user [%s]", cancelled, requestID, userID))
+	return cancelled, nil
 }
 
 // DispatchDueBatches releases bulk messages whose batch is due to the phone queue and returns how many were released.

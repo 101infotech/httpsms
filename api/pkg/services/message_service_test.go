@@ -405,23 +405,6 @@ func (l *noopLogger) Debug(_ string)                          {}
 func (l *noopLogger) Fatal(_ error)                           {}
 func (l *noopLogger) Printf(_ string, _ ...interface{})       {}
 
-func TestPlanBulkBatchesGroupsFifteenPerInterval(t *testing.T) {
-	start := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
-
-	times := planBulkBatches(start, time.Minute, 31, 0)
-
-	require.Len(t, times, 31)
-	assert.Equal(t, start, times[0])
-	assert.Equal(t, start, times[14])
-	assert.Equal(t, start.Add(time.Minute), times[15])
-	assert.Equal(t, start.Add(time.Minute), times[29])
-	assert.Equal(t, start.Add(2*time.Minute), times[30])
-}
-
-func TestPlanBulkBatchesEmpty(t *testing.T) {
-	assert.Empty(t, planBulkBatches(time.Now(), time.Minute, 0, 0))
-}
-
 func TestLockBulkOwnersSerialisesSamePhone(t *testing.T) {
 	var inside, maxInside int32
 	var mu sync.Mutex
@@ -473,14 +456,94 @@ func TestLockBulkOwnersDoesNotDeadlockAcrossOrders(t *testing.T) {
 	}
 }
 
-func TestPlanBulkBatchesTopsUpPartialFirstBatch(t *testing.T) {
-	start := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+func planCounts(times []time.Time, base time.Time) map[int]int {
+	counts := map[int]int{}
+	for _, at := range times {
+		counts[int(at.Sub(base).Seconds())]++
+	}
+	return counts
+}
 
-	// 10 messages are already planned in the first batch, so only 5 more fit there.
-	times := planBulkBatches(start, time.Minute, 20, 10)
+func TestPlanBulkBatchesFreshPhone(t *testing.T) {
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
 
-	assert.Equal(t, start, times[0])
-	assert.Equal(t, start, times[4])
-	assert.Equal(t, start.Add(time.Minute), times[5])
-	assert.Equal(t, start.Add(time.Minute), times[19])
+	times := planBulkBatches(now, time.Minute, 31, nil, now)
+
+	require.Len(t, times, 31)
+	assert.Equal(t, map[int]int{0: 15, 60: 15, 120: 1}, planCounts(times, now))
+}
+
+func TestPlanBulkBatchesEmpty(t *testing.T) {
+	now := time.Now()
+	assert.Empty(t, planBulkBatches(now, time.Minute, 0, nil, now))
+}
+
+func TestPlanBulkBatchesStartsAfterARecentlyReleasedBatch(t *testing.T) {
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	existing := []repositories.BulkBatch{{DispatchAt: now.Add(-20 * time.Second), Size: 15, Released: true}}
+
+	times := planBulkBatches(now, time.Minute, 20, existing, now)
+
+	assert.Equal(t, map[int]int{40: 15, 100: 5}, planCounts(times, now))
+}
+
+func TestPlanBulkBatchesTopsUpAPartFilledFutureBatch(t *testing.T) {
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	existing := []repositories.BulkBatch{
+		{DispatchAt: now, Size: 15, Released: true},
+		{DispatchAt: now.Add(time.Minute), Size: 10},
+	}
+
+	times := planBulkBatches(now, time.Minute, 12, existing, now)
+
+	// 5 fill the part-filled batch, the rest start one interval after it.
+	assert.Equal(t, map[int]int{60: 5, 120: 7}, planCounts(times, now))
+}
+
+func TestPlanBulkBatchesDoesNotTopUpABatchAboutToBeReleased(t *testing.T) {
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	existing := []repositories.BulkBatch{{DispatchAt: now.Add(5 * time.Second), Size: 10}}
+
+	times := planBulkBatches(now, time.Minute, 3, existing, now)
+
+	assert.Equal(t, map[int]int{65: 3}, planCounts(times, now))
+}
+
+func TestPlanBulkBatchesScheduledStartIgnoresEarlierWork(t *testing.T) {
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	start := now.Add(24 * time.Hour)
+	existing := []repositories.BulkBatch{{DispatchAt: now, Size: 15}, {DispatchAt: now.Add(time.Minute), Size: 15}}
+
+	times := planBulkBatches(start, time.Minute, 30, existing, now)
+
+	assert.Equal(t, map[int]int{0: 15, 60: 15}, planCounts(times, start))
+}
+
+func TestPlanBulkBatchesSendNowIsNotBlockedByAScheduledCampaign(t *testing.T) {
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	tomorrow := now.Add(24 * time.Hour)
+	existing := []repositories.BulkBatch{{DispatchAt: tomorrow, Size: 15}, {DispatchAt: tomorrow.Add(time.Minute), Size: 15}}
+
+	times := planBulkBatches(now, time.Minute, 30, existing, now)
+
+	assert.Equal(t, map[int]int{0: 15, 60: 15}, planCounts(times, now))
+}
+
+func TestPlanBulkBatchesWeavesAroundAnotherCampaignsSlots(t *testing.T) {
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	start := now.Add(time.Hour)
+	// Another campaign already holds start+90s and start+150s.
+	existing := []repositories.BulkBatch{{DispatchAt: start.Add(90 * time.Second), Size: 15}, {DispatchAt: start.Add(150 * time.Second), Size: 15}}
+
+	times := planBulkBatches(start, time.Minute, 45, existing, now)
+
+	counts := planCounts(times, start)
+	assert.Equal(t, map[int]int{0: 15, 210: 15, 270: 15}, counts)
+	// No new slot is closer than one interval to an existing one.
+	for offset := range counts {
+		for _, batch := range existing {
+			gap := start.Add(time.Duration(offset) * time.Second).Sub(batch.DispatchAt)
+			assert.False(t, gap > -time.Minute && gap < time.Minute, "slot %ds crowds an existing slot", offset)
+		}
+	}
 }

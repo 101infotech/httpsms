@@ -91,6 +91,7 @@ func (repository *gormContactRepository) scopedContactQuery(ctx context.Context,
 		queryPattern := "%" + escaped + "%"
 		scoped = scoped.Where(
 			repository.db.WithContext(ctx).Where("name ILIKE ?", queryPattern).
+				Or("business_name ILIKE ?", queryPattern).
 				Or("array_to_string(emails, ',') ILIKE ?", queryPattern).
 				Or("array_to_string(phone_numbers, ',') ILIKE ?", queryPattern),
 		)

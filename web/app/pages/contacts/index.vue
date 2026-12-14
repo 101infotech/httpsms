@@ -340,7 +340,7 @@ onBeforeUnmount(() => {
           <VTextField
             v-model="searchTerm"
             :prepend-inner-icon="mdiMagnify"
-            label="Search by name, phone number or email"
+            label="Search by name, business, phone number or email"
             variant="outlined"
             density="compact"
             autocomplete="search-query"
@@ -428,8 +428,14 @@ onBeforeUnmount(() => {
             @update:options="onUpdateOptions"
           >
             <template #[`item.name`]="{ item }">
-              <div class="d-flex align-center py-2">
+              <div class="d-flex flex-column py-2">
                 <span class="font-weight-medium">{{ item.name }}</span>
+                <span
+                  v-if="item.business_name && item.business_name !== item.name"
+                  class="text-caption text-medium-emphasis"
+                >
+                  {{ item.business_name }}
+                </span>
               </div>
             </template>
 

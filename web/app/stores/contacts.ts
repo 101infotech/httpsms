@@ -5,6 +5,7 @@ import { getApiErrorMessage } from '~/utils/api-error'
 
 export interface ContactInput {
   name: string
+  business_name?: string
   emails: string[]
   phone_numbers: string[]
   groups: string[]

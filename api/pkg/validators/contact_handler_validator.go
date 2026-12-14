@@ -28,6 +28,8 @@ const (
 	contactUploadDocumentKey = "document"
 	contactUploadContactsKey = "contacts"
 	contactCSVColumnName     = "Name"
+	contactCSVColumnBusiness = "BusinessName"
+	maxContactBusinessName   = 255
 	contactCSVColumnEmails   = "Emails"
 	contactCSVColumnPhones   = "PhoneNumbers"
 	contactCSVColumnGroups   = "Groups"
@@ -81,6 +83,7 @@ func (validator *ContactHandlerValidator) ValidateUpdate(_ context.Context, requ
 	result := url.Values{}
 	validator.validateItem(result, contactUploadContactsKey, "Contact", 1, requests.ContactItem{
 		Name:         request.Name,
+		BusinessName: request.BusinessName,
 		Emails:       request.Emails,
 		PhoneNumbers: request.PhoneNumbers,
 		Groups:       request.Groups,
@@ -179,6 +182,7 @@ func (validator *ContactHandlerValidator) ValidateUpload(ctx context.Context, us
 		// row number is still passed to validateItem.
 		item := requests.SanitizeContactItem(requests.ContactItem{
 			Name:         row.values[contactCSVColumnName],
+			BusinessName: row.values[contactCSVColumnBusiness],
 			Emails:       splitContactMultiValue(row.values[contactCSVColumnEmails]),
 			PhoneNumbers: splitContactMultiValue(row.values[contactCSVColumnPhones]),
 			Groups:       splitContactMultiValue(row.values[contactCSVColumnGroups]),
@@ -199,6 +203,10 @@ func (validator *ContactHandlerValidator) validateItem(result url.Values, key st
 
 	if strings.TrimSpace(item.Name) == "" {
 		result.Add(key, fmt.Sprintf("%s: The name is required.", prefix))
+	}
+
+	if len([]rune(item.BusinessName)) > maxContactBusinessName {
+		result.Add(key, fmt.Sprintf("%s: The business name must be at most %d characters.", prefix, maxContactBusinessName))
 	}
 
 	if !hasNonEmptyValue(item.PhoneNumbers) {
@@ -332,6 +340,9 @@ func (validator *ContactHandlerValidator) parseContactCSV(ctxLogger telemetry.Lo
 		if groupIndex, found := columnIndexes[contactCSVColumnGroups]; found {
 			values[contactCSVColumnGroups] = record[groupIndex]
 		}
+		if businessIndex, found := columnIndexes[contactCSVColumnBusiness]; found {
+			values[contactCSVColumnBusiness] = record[businessIndex]
+		}
 		row := contactCSVRow{number: rowNumber, values: values}
 		rows = append(rows, row)
 		if len(rows) > maxContactBatch {
@@ -351,6 +362,10 @@ func contactCSVColumnIndexes(headers []string) (map[string]int, bool) {
 		// The Groups column is optional and accepted in any casing.
 		if strings.EqualFold(trimmed, contactCSVColumnGroups) {
 			indexes[contactCSVColumnGroups] = index
+		}
+		// The BusinessName column is optional and accepted in any casing, with or without a space.
+		if strings.EqualFold(strings.ReplaceAll(trimmed, " ", ""), contactCSVColumnBusiness) {
+			indexes[contactCSVColumnBusiness] = index
 		}
 	}
 

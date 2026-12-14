@@ -12,6 +12,7 @@ import (
 type ContactUpdateRequest struct {
 	request
 	Name         string            `json:"name" example:"Alice Smith"`
+	BusinessName string            `json:"business_name" example:"Everest Boys Hostel"`
 	Emails       []string          `json:"emails,omitempty"`
 	PhoneNumbers []string          `json:"phone_numbers"`
 	Groups       []string          `json:"groups,omitempty" example:"Students,Staff"`
@@ -21,6 +22,7 @@ type ContactUpdateRequest struct {
 // Sanitize trims and normalizes the update request.
 func (input ContactUpdateRequest) Sanitize() ContactUpdateRequest {
 	input.Name = strings.TrimSpace(input.Name)
+	input.BusinessName = strings.TrimSpace(input.BusinessName)
 	input.Emails = sanitizeUniqueStrings(input.Emails, func(value string) string {
 		return strings.ToLower(strings.TrimSpace(value))
 	})
@@ -38,6 +40,7 @@ func (input ContactUpdateRequest) Sanitize() ContactUpdateRequest {
 // ApplyTo mutates an existing contact with the update values.
 func (input *ContactUpdateRequest) ApplyTo(contact *entities.Contact) {
 	contact.Name = input.Name
+	contact.BusinessName = input.BusinessName
 	contact.Emails = pq.StringArray(input.Emails)
 	contact.PhoneNumbers = pq.StringArray(input.PhoneNumbers)
 	contact.Groups = entities.SanitizeContactGroups(input.Groups)

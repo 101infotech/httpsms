@@ -51,6 +51,12 @@ export interface EntitiesBillingUsage {
 }
 
 export interface EntitiesBulkMessage {
+  /** @example 0 */
+  cancelled_count?: number;
+  /** When the next batch that has not gone out yet is due */
+  next_batch_at?: string | null;
+  /** When the last batch that has not gone out yet is due */
+  last_batch_at?: string | null;
   /** @example "2022-06-05T14:26:02.302718+03:00" */
   created_at: string;
   /** @example 25 */
@@ -82,6 +88,8 @@ export interface EntitiesContact {
   id: string;
   /** @example "Alice Smith" */
   name: string;
+  /** @example "Everest Boys Hostel" */
+  business_name?: string;
   /** @example ["+18005550199","+18005550100"] */
   phone_numbers: string[];
   properties: Record<string, string>;
@@ -374,6 +382,8 @@ export interface RequestsContactGroupRename {
 }
 
 export interface RequestsContactItem {
+  /** @example "Everest Boys Hostel" */
+  business_name?: string;
   emails?: string[];
   /** @example "Students,Staff" */
   groups?: string[];
@@ -388,6 +398,8 @@ export interface RequestsContactStoreRequest {
 }
 
 export interface RequestsContactUpdateRequest {
+  /** @example "Everest Boys Hostel" */
+  business_name?: string;
   emails?: string[];
   /** @example "Students,Staff" */
   groups?: string[];

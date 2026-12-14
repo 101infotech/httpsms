@@ -221,6 +221,10 @@ func (validator MessageHandlerValidator) ValidateMessageBulkSend(ctx context.Con
 		return result
 	}
 
+	if request.SendAt != nil && request.SendAt.After(time.Now().Add(maxBulkScheduleAhead)) {
+		result.Add("send_at", fmt.Sprintf("The send time cannot be more than %d days ahead.", int(maxBulkScheduleAhead.Hours()/24)))
+	}
+
 	_, err := validator.phoneService.Load(ctx, userID, request.From)
 	if stacktrace.GetCode(err) == repositories.ErrCodeNotFound {
 		result.Add("from", fmt.Sprintf("no phone found with with 'from' number [%s]. Install the android app on your phone to start sending messages", request.From))
@@ -233,6 +237,9 @@ func (validator MessageHandlerValidator) ValidateMessageBulkSend(ctx context.Con
 
 	return result
 }
+
+// maxBulkScheduleAhead is how far ahead a bulk send can be scheduled
+const maxBulkScheduleAhead = 30 * 24 * time.Hour
 
 // ValidateMessageOutstanding validates the requests.MessageOutstanding request
 func (validator MessageHandlerValidator) ValidateMessageOutstanding(_ context.Context, request requests.MessageOutstanding) url.Values {

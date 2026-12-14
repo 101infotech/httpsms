@@ -152,7 +152,7 @@ func (h *MessageHandler) BulkSend(c fiber.Ctx) error {
 	unlock := services.LockBulkOwners(h.userIDFomContext(c), []string{request.From})
 	defer unlock()
 
-	dispatchTimes, err := h.service.PlanBulkDispatch(ctx, h.userIDFomContext(c), request.From, len(params))
+	dispatchTimes, err := h.service.PlanBulkDispatch(ctx, h.userIDFomContext(c), request.From, len(params), request.SendAt)
 	if err != nil {
 		ctxLogger.Error(stacktrace.Propagatef(err, "cannot plan bulk batches for [%s]", request.From))
 		return h.responseInternalServerError(c)

@@ -469,3 +469,30 @@ func (logger *contactValidatorNoopLogger) Warn(_ error)                      {}
 func (logger *contactValidatorNoopLogger) Debug(_ string)                    {}
 func (logger *contactValidatorNoopLogger) Fatal(_ error)                     {}
 func (logger *contactValidatorNoopLogger) Printf(_ string, _ ...interface{}) {}
+
+func TestContactValidator_ValidateUpload_ParsesOptionalBusinessNameColumn(t *testing.T) {
+	validator := newContactUploadValidator()
+	header := multipartFileHeader(t, "contacts.csv", "text/csv", strings.Join([]string{
+		"Name,Business Name,Emails,PhoneNumbers",
+		`Ram,"  Everest Boys Hostel ",,+9779800000001`,
+		`Sita,,,+9779800000002`,
+	}, "\n"))
+
+	items, errs := validator.ValidateUpload(context.Background(), entities.UserID("user-1"), header)
+
+	require.Empty(t, errs)
+	require.Len(t, items, 2)
+	assert.Equal(t, "Everest Boys Hostel", items[0].BusinessName)
+	assert.Empty(t, items[1].BusinessName)
+}
+
+func TestContactValidator_ValidateStore_RejectsLongBusinessName(t *testing.T) {
+	validator := newContactValidator()
+	request := requests.ContactStoreRequest{Contacts: []requests.ContactItem{{
+		Name:         "Ram",
+		BusinessName: strings.Repeat("h", 256),
+		PhoneNumbers: []string{"+9779800000001"},
+	}}}
+
+	assert.NotEmpty(t, validator.ValidateStore(context.Background(), request))
+}

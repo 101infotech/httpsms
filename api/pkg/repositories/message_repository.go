@@ -50,8 +50,12 @@ type MessageRepository interface {
 	// ResendBulkMessages re-queues the failed or expired messages of a bulk message campaign for a user
 	ResendBulkMessages(ctx context.Context, userID entities.UserID, requestID string, statuses []entities.MessageStatus, limit int) ([]*entities.Message, error)
 
-	// LastBatch returns the latest bulk batch planned for a phone in the last hour (released or not), or nil
-	LastBatch(ctx context.Context, userID entities.UserID, owner string) (*BulkBatch, error)
+	// BatchesFrom returns the bulk batch slots planned for a phone at or after from, oldest first.
+	// Cancelled batches that never left are not returned, so their slots can be reused.
+	BatchesFrom(ctx context.Context, userID entities.UserID, owner string, from time.Time) ([]BulkBatch, error)
+
+	// CancelBulkMessages cancels the messages of a bulk campaign that have not been released to a phone yet
+	CancelBulkMessages(ctx context.Context, userID entities.UserID, requestID string) (int64, error)
 
 	// ClaimDueBatchMessages marks due, unreleased pending bulk messages as released and returns them, so each is released once
 	ClaimDueBatchMessages(ctx context.Context, now time.Time, limit int) ([]*entities.Message, error)

@@ -50,6 +50,7 @@ func (h *BulkMessageHandler) RegisterRoutes(router fiber.Router, middlewares ...
 	h.register(router, fiber.MethodGet, "/v1/bulk-messages/:requestID", middlewares, h.Get)
 	h.register(router, fiber.MethodGet, "/v1/bulk-messages/:requestID/messages", middlewares, h.GetMessages)
 	h.register(router, fiber.MethodPost, "/v1/bulk-messages/:requestID/resend", middlewares, h.Resend)
+	h.register(router, fiber.MethodPost, "/v1/bulk-messages/:requestID/cancel", middlewares, h.Cancel)
 }
 
 // Index fetches the bulk message order history.
@@ -240,6 +241,45 @@ func (h *BulkMessageHandler) Resend(c fiber.Ctx) error {
 	return h.responseOK(c, fmt.Sprintf("requeued %d %s", requeued, h.pluralize("message", requeued)), map[string]int{"requeued": requeued})
 }
 
+// Cancel cancels the batches of a bulk message campaign that have not gone out yet.
+// @Summary      Cancel unsent bulk messages
+// @Description  Cancels the messages of one bulk message campaign that are still waiting for their batch, for example a scheduled campaign. Messages already sent to the phone are not affected.
+// @Security	 ApiKeyAuth
+// @Tags         BulkSMS
+// @Produce      json
+// @Param        requestID	path  string  true  "the request ID of the bulk message campaign"
+// @Success      200 		{object}	responses.BulkMessageResendResponse
+// @Failure 	 401	    {object}	responses.Unauthorized
+// @Failure      404		{object}	responses.NotFound
+// @Failure      422		{object}	responses.UnprocessableEntity
+// @Failure      500		{object}	responses.InternalServerError
+// @Router       /bulk-messages/{requestID}/cancel [post]
+func (h *BulkMessageHandler) Cancel(c fiber.Ctx) error {
+	ctx, span, ctxLogger := h.tracer.StartFromFiberCtxWithLogger(c, h.logger)
+	defer span.End()
+
+	requestID := c.Params("requestID")
+	if errors := h.validator.ValidateRequestID(ctx, requestID); len(errors) != 0 {
+		ctxLogger.Warn(stacktrace.NewErrorf("validation errors [%s], while cancelling bulk message [%s]", spew.Sdump(errors), requestID))
+		return h.responseUnprocessableEntity(c, errors, "validation errors while cancelling bulk message")
+	}
+
+	if _, err := h.messageService.GetBulkMessage(ctx, h.userIDFomContext(c), requestID); stacktrace.GetCode(err) == repositories.ErrCodeNotFound {
+		return h.responseNotFound(c, fmt.Sprintf("cannot find bulk message with request ID [%s]", requestID))
+	} else if err != nil {
+		ctxLogger.Error(stacktrace.Propagatef(err, "cannot fetch bulk message [%s] for user [%s]", requestID, h.userIDFomContext(c)))
+		return h.responseInternalServerError(c)
+	}
+
+	cancelled, err := h.messageService.CancelBulkMessages(ctx, h.userIDFomContext(c), requestID)
+	if err != nil {
+		ctxLogger.Error(stacktrace.Propagatef(err, "cannot cancel bulk message [%s] for user [%s]", requestID, h.userIDFomContext(c)))
+		return h.responseInternalServerError(c)
+	}
+
+	return h.responseOK(c, fmt.Sprintf("cancelled %d unsent %s", cancelled, h.pluralize("message", int(cancelled))), map[string]int64{"cancelled": cancelled})
+}
+
 // Store sends bulk SMS messages from a CSV or Excel file.
 // @Summary      Store bulk SMS file
 // @Description  Sends bulk SMS messages to multiple users based on our [CSV template](https://httpsms.com/templates/httpsms-bulk.csv) or our [Excel template](https://httpsms.com/templates/httpsms-bulk.xlsx).
@@ -295,7 +335,7 @@ func (h *BulkMessageHandler) Store(c fiber.Ctx) error {
 
 	batchTimes := make(map[string][]time.Time, len(batchCounts))
 	for owner, total := range batchCounts {
-		times, err := h.messageService.PlanBulkDispatch(ctx, userID, owner, total)
+		times, err := h.messageService.PlanBulkDispatch(ctx, userID, owner, total, nil)
 		if err != nil {
 			ctxLogger.Error(stacktrace.Propagatef(err, "cannot plan bulk batches for [%s]", owner))
 			return h.responseInternalServerError(c)

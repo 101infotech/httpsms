@@ -13,6 +13,7 @@ import (
 // ContactItem is a single contact in a create request.
 type ContactItem struct {
 	Name         string            `json:"name" example:"Alice Smith"`
+	BusinessName string            `json:"business_name,omitempty" example:"Everest Boys Hostel"`
 	Emails       []string          `json:"emails,omitempty"`
 	PhoneNumbers []string          `json:"phone_numbers"`
 	Groups       []string          `json:"groups,omitempty" example:"Students,Staff"`
@@ -69,6 +70,7 @@ func (input *ContactStoreRequest) ToContacts(userID entities.UserID) []*entities
 			ID:           uuid.New(),
 			UserID:       userID,
 			Name:         item.Name,
+			BusinessName: item.BusinessName,
 			Emails:       pq.StringArray(item.Emails),
 			PhoneNumbers: pq.StringArray(item.PhoneNumbers),
 			Groups:       entities.SanitizeContactGroups(item.Groups),
@@ -85,6 +87,7 @@ func (input *ContactStoreRequest) ToContacts(userID entities.UserID) []*entities
 // phone number without a leading "+" or an email with mixed case/whitespace).
 func SanitizeContactItem(item ContactItem) ContactItem {
 	item.Name = strings.TrimSpace(item.Name)
+	item.BusinessName = strings.TrimSpace(item.BusinessName)
 	item.Emails = sanitizeUniqueStrings(item.Emails, func(value string) string {
 		return strings.ToLower(strings.TrimSpace(value))
 	})

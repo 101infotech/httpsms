@@ -112,6 +112,7 @@ type Contact struct {
 	ID           uuid.UUID         `json:"id" gorm:"primaryKey;type:uuid" bson:"_id" example:"32343a19-da5e-4b1b-a767-3298a73703cb"`
 	UserID       UserID            `json:"user_id" gorm:"index" bson:"user_id" example:"WB7DRDWrJZRGbYrv2CKGkqbzvqdC"`
 	Name         string            `json:"name" bson:"name" example:"Alice Smith"`
+	BusinessName string            `json:"business_name" bson:"business_name" example:"Everest Boys Hostel"`
 	Emails       pq.StringArray    `json:"emails" gorm:"type:text[]" bson:"emails" swaggertype:"array,string" example:"alice@example.com"`
 	PhoneNumbers pq.StringArray    `json:"phone_numbers" gorm:"type:text[]" bson:"phone_numbers" swaggertype:"array,string" example:"+18005550199,+18005550100"`
 	Groups       pq.StringArray    `json:"groups" gorm:"type:text[]" bson:"groups" swaggertype:"array,string" example:"Students,Staff"`

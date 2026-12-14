@@ -2,6 +2,7 @@
 import {
   mdiAccount,
   mdiAlertCircleOutline,
+  mdiStorefrontOutline,
   mdiClose,
   mdiContentSaveCheck,
   mdiEmailOutline,
@@ -26,6 +27,7 @@ interface PhoneNumberRow {
 
 interface ContactForm {
   name: string
+  businessName: string
   phoneNumbers: PhoneNumberRow[]
   emails: string[]
   groups: string[]
@@ -74,6 +76,7 @@ function phoneNumberRow(value = ''): PhoneNumberRow {
 function emptyForm(): ContactForm {
   return {
     name: '',
+    businessName: '',
     phoneNumbers: [phoneNumberRow(props?.initialPhoneNumber)],
     emails: [''],
     groups: [],
@@ -91,6 +94,7 @@ function resetForm() {
     )
     form.value = {
       name: contact.name ?? '',
+      businessName: contact.business_name ?? '',
       phoneNumbers: contact.phone_numbers?.length
         ? contact.phone_numbers.map((value) => phoneNumberRow(value))
         : [phoneNumberRow()],
@@ -151,6 +155,7 @@ function buildPayload(): ContactInput {
   })
   return {
     name: form.value.name.trim(),
+    business_name: form.value.businessName.trim(),
     phone_numbers: form.value.phoneNumbers
       .map(({ value }) => value.trim())
       .filter((value) => value.length > 0),
@@ -282,6 +287,19 @@ watch(
           :prepend-inner-icon="mdiAccount"
           :error="formErrors.has('name')"
           :error-messages="formErrors.get('name')"
+          class="mb-2"
+        />
+
+        <VTextField
+          v-model="form.businessName"
+          label="Business name (optional)"
+          variant="outlined"
+          density="comfortable"
+          persistent-placeholder
+          placeholder="e.g Everest Boys Hostel"
+          :prepend-inner-icon="mdiStorefrontOutline"
+          counter="255"
+          maxlength="255"
           class="mb-2"
         />
 
