@@ -201,7 +201,7 @@ func TestPhoneNotificationServiceSendUsesHTTPSMessage(t *testing.T) {
 	assert.Equal(t, endpoint, httpClient.message.Token)
 	assert.Equal(t, params.MessageID.String(), httpClient.message.Data["KEY_MESSAGE_ID"])
 	require.NotNil(t, httpClient.message.Android)
-	assert.Equal(t, "normal", httpClient.message.Android.Priority)
+	assert.Equal(t, "high", httpClient.message.Android.Priority)
 	require.NotNil(t, httpClient.message.Android.TTL)
 	assert.Equal(t, phone.MessageExpirationDuration(), *httpClient.message.Android.TTL)
 	require.Len(t, eventQueue.events, 1)

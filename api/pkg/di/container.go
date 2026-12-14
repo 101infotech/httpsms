@@ -392,6 +392,10 @@ ALTER TABLE discords ADD CONSTRAINT IF NOT EXISTS uni_discords_server_id CHECK (
 		container.logger.Fatal(stacktrace.Propagatef(err, "cannot migrate %T", &entities.Phone{}))
 	}
 
+	if err = container.migratePhoneSendRate(db); err != nil {
+		container.logger.Fatal(stacktrace.Propagatef(err, "cannot apply phone send rate data migration"))
+	}
+
 	if err = db.AutoMigrate(&entities.PhoneNotification{}); err != nil {
 		container.logger.Fatal(stacktrace.Propagatef(err, "cannot migrate %T", &entities.PhoneNotification{}))
 	}
@@ -421,6 +425,54 @@ ALTER TABLE discords ADD CONSTRAINT IF NOT EXISTS uni_discords_server_id CHECK (
 	}
 
 	return container.db
+}
+
+// migratePhoneSendRate moves existing phones onto the safe per-SIM send rate bounds exactly once.
+func (container *Container) migratePhoneSendRate(db *gorm.DB) error {
+	if err := db.Exec(`CREATE TABLE IF NOT EXISTS data_migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`).Error; err != nil {
+		return err
+	}
+
+	return db.Transaction(func(tx *gorm.DB) error {
+		applied := tx.Exec(`INSERT INTO data_migrations (name) VALUES ('2026-12-14-phone-send-rate') ON CONFLICT (name) DO NOTHING`)
+		if applied.Error != nil {
+			return applied.Error
+		}
+
+		if applied.RowsAffected == 0 {
+			return nil
+		}
+
+		raised := tx.Exec(
+			`UPDATE phones SET messages_per_minute = ?, updated_at = now() WHERE messages_per_minute < ?`,
+			entities.DefaultMessagesPerMinute,
+			entities.DefaultMessagesPerMinute,
+		)
+		if raised.Error != nil {
+			return raised.Error
+		}
+		container.logger.Info(fmt.Sprintf(
+			"raised [%d] phones to the default send rate of [%d] messages per minute",
+			raised.RowsAffected,
+			entities.DefaultMessagesPerMinute,
+		))
+
+		capped := tx.Exec(
+			`UPDATE phones SET messages_per_minute = ?, updated_at = now() WHERE messages_per_minute > ?`,
+			entities.MaxMessagesPerMinute,
+			entities.MaxMessagesPerMinute,
+		)
+		if capped.Error != nil {
+			return capped.Error
+		}
+		container.logger.Info(fmt.Sprintf(
+			"capped [%d] phones to the maximum send rate of [%d] messages per minute",
+			capped.RowsAffected,
+			entities.MaxMessagesPerMinute,
+		))
+
+		return nil
+	})
 }
 
 // FirebaseApp creates a new instance of firebase.App

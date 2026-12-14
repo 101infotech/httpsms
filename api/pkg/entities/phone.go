@@ -9,6 +9,12 @@ import (
 	"github.com/google/uuid"
 )
 
+// DefaultMessagesPerMinute is the safe per-SIM send rate. Android allows about 30 SMS per minute per app across both SIMs, so 12 per SIM keeps a dual-SIM phone at 24.
+const DefaultMessagesPerMinute uint = 12
+
+// MaxMessagesPerMinute is the highest per-SIM rate allowed; two SIMs at 15 reach Android's 30 per minute limit.
+const MaxMessagesPerMinute uint = 15
+
 // Phone represents an android phone which has installed the http sms app
 type Phone struct {
 	ID                    uuid.UUID  `json:"id" gorm:"primaryKey;type:uuid;" example:"32343a19-da5e-4b1b-a767-3298a73703cb"`

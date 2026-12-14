@@ -341,9 +341,9 @@ func (service *PhoneService) createPhone(ctx context.Context, params *PhoneFCMTo
 		ID:       uuid.New(),
 		UserID:   params.UserID,
 		FcmToken: params.FcmToken,
-		// Android has a limit of 30 SMS messages per minute without user permission, to be safe let's use 10 messages per minute
+		// Android has a limit of 30 SMS messages per minute per app across both SIMs, so use the safe per-SIM default
 		// https://android.googlesource.com/platform/frameworks/opt/telephony/+/master/src/java/com/android/internal/telephony/SmsUsageMonitor.java#80
-		MessagesPerMinute:                10,
+		MessagesPerMinute:                entities.DefaultMessagesPerMinute,
 		MessageExpirationSeconds:         10 * 60, // 10 minutes
 		MaxSendAttempts:                  2,
 		SIM:                              params.SIM,

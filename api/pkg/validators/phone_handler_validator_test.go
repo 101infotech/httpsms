@@ -49,9 +49,9 @@ func TestPhoneHandlerValidatorMessagesPerMinuteLimit(t *testing.T) {
 		valid             bool
 	}{
 		{name: "zero", messagesPerMinute: 0, valid: true},
-		{name: "maximum", messagesPerMinute: 30, valid: true},
-		{name: "above maximum", messagesPerMinute: 31, valid: false},
-		{name: "previous maximum", messagesPerMinute: 60, valid: false},
+		{name: "maximum", messagesPerMinute: 15, valid: true},
+		{name: "above maximum", messagesPerMinute: 16, valid: false},
+		{name: "previous maximum", messagesPerMinute: 30, valid: false},
 	}
 
 	for _, test := range tests {
