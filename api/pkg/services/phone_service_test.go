@@ -284,6 +284,33 @@ func TestPhoneUpdateName(t *testing.T) {
 	}
 }
 
+func TestPhoneUpdateFcmToken(t *testing.T) {
+	existing := "existing-token"
+	updated := "updated-token"
+	tests := []struct {
+		name    string
+		initial *string
+		setting *string
+		want    *string
+	}{
+		{name: "omitted preserves token", initial: &existing, want: &existing},
+		{name: "replace", initial: &existing, setting: &updated, want: &updated},
+		{name: "set when missing", setting: &updated, want: &updated},
+		{name: "omitted stays unset"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			phone := &entities.Phone{FcmToken: test.initial}
+			params := PhoneUpsertParams{FcmToken: test.setting, SIM: entities.SIM1}
+
+			updated := (&PhoneService{}).update(phone, &params)
+
+			assert.Equal(t, test.want, updated.FcmToken)
+		})
+	}
+}
+
 func TestPhoneUpdatePreservesPreviousPhoneNumber(t *testing.T) {
 	previous := "+18005550199"
 	tests := []struct {

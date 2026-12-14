@@ -372,7 +372,9 @@ func (service *PhoneService) createPhoneDeletedEvent(source string, payload even
 }
 
 func (service *PhoneService) update(phone *entities.Phone, params *PhoneUpsertParams) *entities.Phone {
-	if phone.FcmToken != nil {
+	// Only replace the push token when the request sent one; omitting it must
+	// not wipe the token, or the server can no longer wake the phone.
+	if params.FcmToken != nil {
 		phone.FcmToken = params.FcmToken
 	}
 	if params.MessagesPerMinute != nil && *params.MessagesPerMinute > 0 {
