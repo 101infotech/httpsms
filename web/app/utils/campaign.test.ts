@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { EntitiesBulkMessage } from '../../shared/types/api'
 import {
+  bulkBatchPlan,
+  formatDuration,
   campaignFailedCount,
   campaignSegments,
   campaignSegmentPercent,
@@ -65,4 +67,26 @@ test('legacy failure reasons get a readable label', () => {
     'MODEM_ERROR (111): the SIM modem rejected the SMS.',
   )
   assert.equal(failureReasonLabel(undefined), '—')
+})
+
+test('bulk batch plan splits recipients into batches of 15', () => {
+  assert.deepEqual(bulkBatchPlan(31, 15), {
+    batches: 3,
+    intervalSeconds: 60,
+    durationMinutes: 3,
+  })
+  assert.deepEqual(bulkBatchPlan(1000, 12), {
+    batches: 67,
+    intervalSeconds: 75,
+    durationMinutes: 84,
+  })
+  assert.equal(bulkBatchPlan(0, 15).batches, 0)
+  assert.equal(bulkBatchPlan(15, undefined).intervalSeconds, 60)
+  assert.equal(bulkBatchPlan(15, 30).intervalSeconds, 60)
+})
+
+test('durations read in minutes and hours', () => {
+  assert.equal(formatDuration(5), '5 min')
+  assert.equal(formatDuration(60), '1 h')
+  assert.equal(formatDuration(84), '1 h 24 min')
 })

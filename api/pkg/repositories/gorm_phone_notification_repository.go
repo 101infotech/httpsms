@@ -35,6 +35,44 @@ func NewGormPhoneNotificationRepository(
 	}
 }
 
+// ClaimStalePending returns pending notifications that were due in the window but never sent, for messages still waiting.
+// The claimed rows get ScheduledAt = now so they are not claimed again by the next sweep.
+func (repository *gormPhoneNotificationRepository) ClaimStalePending(
+	ctx context.Context,
+	notBefore time.Time,
+	dueBefore time.Time,
+	limit int,
+) ([]*entities.PhoneNotification, error) {
+	ctx, span := repository.tracer.Start(ctx)
+	defer span.End()
+
+	now := time.Now().UTC()
+	notifications := make([]*entities.PhoneNotification, 0, limit)
+	// message_id is stored as text while messages.id is a uuid, so compare as text.
+	err := repository.db.WithContext(ctx).Raw(`
+		UPDATE phone_notifications
+		SET scheduled_at = ?,
+			updated_at = ?
+		WHERE id IN (
+			SELECT n.id FROM phone_notifications n
+			JOIN messages m ON m.id::text = n.message_id::text
+			WHERE n.status = ?
+				AND n.scheduled_at >= ?
+				AND n.scheduled_at < ?
+				AND m.status = ?
+			ORDER BY n.scheduled_at ASC
+			LIMIT ?
+			FOR UPDATE OF n SKIP LOCKED
+		)
+		RETURNING *
+	`, now, now, entities.PhoneNotificationStatusPending, notBefore, dueBefore, entities.MessageStatusScheduled, limit).Scan(&notifications).Error
+	if err != nil {
+		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot claim stale pending phone notifications"))
+	}
+
+	return notifications, nil
+}
+
 // DeleteAllForUser deletes all phone notifications that belong to a user.
 func (repository *gormPhoneNotificationRepository) DeleteAllForUser(
 	ctx context.Context,

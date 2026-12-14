@@ -278,33 +278,49 @@ func (h *BulkMessageHandler) Store(c fiber.Ctx) error {
 	}
 
 	requestID := h.generateRequestID(file.Filename)
+	userID := h.userIDFomContext(c)
+
+	// Rows without their own send time are held in batches of 15 per sender phone,
+	// and the batch worker releases each batch when it is due.
+	batchCounts := make(map[string]int)
+	for _, message := range messages {
+		if message.GetSendTime(userLocation) == nil {
+			batchCounts[message.FromPhoneNumber]++
+		}
+	}
+	batchTimes := make(map[string][]time.Time, len(batchCounts))
+	for owner, total := range batchCounts {
+		times, err := h.messageService.PlanBulkDispatch(ctx, userID, owner, total)
+		if err != nil {
+			ctxLogger.Error(stacktrace.Propagatef(err, "cannot plan bulk batches for [%s]", owner))
+			return h.responseInternalServerError(c)
+		}
+		batchTimes[owner] = times
+	}
+
+	params := make([]services.MessageSendParams, len(messages))
+	batchIndex := make(map[string]int, len(batchCounts))
+	for index, message := range messages {
+		params[index] = message.ToMessageSendParams(userID, requestID, c.OriginalURL(), 0, userLocation)
+		if params[index].SendAt == nil {
+			owner := message.FromPhoneNumber
+			params[index].DispatchAt = &batchTimes[owner][batchIndex[owner]]
+			batchIndex[owner]++
+		}
+	}
+
 	wg := sync.WaitGroup{}
 	count := atomic.Int64{}
-
-	// Compute per-phone index for rate-based dispatch delay
-	phoneIndexCounter := make(map[string]int)
-
-	for _, message := range messages {
+	for index := range params {
 		wg.Add(1)
-		var perPhoneIndex int
-		if message.GetSendTime(userLocation) == nil {
-			perPhoneIndex = phoneIndexCounter[message.FromPhoneNumber]
-			phoneIndexCounter[message.FromPhoneNumber]++
-		}
-
-		go func(message *requests.BulkMessage, index int) {
-			count.Add(1)
-			_, err = h.messageService.SendMessage(
-				ctx,
-				message.ToMessageSendParams(h.userIDFomContext(c), requestID, c.OriginalURL(), index, userLocation),
-			)
-			if err != nil {
-				count.Add(-1)
-
-				ctxLogger.Error(stacktrace.Propagatef(err, "cannot send message with payload [%s] at index [%d]", spew.Sdump(message), index))
+		go func(param services.MessageSendParams, index int) {
+			defer wg.Done()
+			if _, err := h.messageService.SendMessage(ctx, param); err != nil {
+				ctxLogger.Error(stacktrace.Propagatef(err, "cannot send message with payload [%s] at index [%d]", spew.Sdump(param), index))
+				return
 			}
-			wg.Done()
-		}(message, perPhoneIndex)
+			count.Add(1)
+		}(params[index], index)
 	}
 
 	wg.Wait()

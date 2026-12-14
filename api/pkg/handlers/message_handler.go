@@ -150,6 +150,19 @@ func (h *MessageHandler) BulkSend(c fiber.Ctx) error {
 
 	wg := sync.WaitGroup{}
 	params := request.ToMessageSendParams(h.userIDFomContext(c), c.OriginalURL())
+
+	// Hold the messages in batches of 15 so the phone sends them at the policy rate,
+	// even across server restarts. The batch worker releases each batch when it is due.
+	dispatchTimes, err := h.service.PlanBulkDispatch(ctx, h.userIDFomContext(c), request.From, len(params))
+	if err != nil {
+		ctxLogger.Error(stacktrace.Propagatef(err, "cannot plan bulk batches for [%s]", request.From))
+		return h.responseInternalServerError(c)
+	}
+	for index := range params {
+		params[index].DispatchAt = &dispatchTimes[index]
+		params[index].Index = 0
+	}
+
 	responses := make([]*entities.Message, len(params))
 	count := atomic.Int64{}
 

@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"time"
 
 	"github.com/NdoleStudio/httpsms/pkg/entities"
 	"github.com/google/uuid"
@@ -41,6 +42,12 @@ type MessageRepository interface {
 
 	// ResendBulkMessages re-queues the failed or expired messages of a bulk message campaign for a user
 	ResendBulkMessages(ctx context.Context, userID entities.UserID, requestID string, statuses []entities.MessageStatus, limit int) ([]*entities.Message, error)
+
+	// LastDispatchAt returns the latest batch release time still waiting for a phone, or nil when none is waiting
+	LastDispatchAt(ctx context.Context, userID entities.UserID, owner string) (*time.Time, error)
+
+	// ClaimDueBatchMessages clears DispatchAt on pending messages whose batch is due and returns them, so each is released once
+	ClaimDueBatchMessages(ctx context.Context, now time.Time, limit int) ([]*entities.Message, error)
 
 	// GetOutstanding fetches an entities.Message which is outstanding
 	GetOutstanding(ctx context.Context, userID entities.UserID, messageID uuid.UUID, phoneNumbers []string) (*entities.Message, error)

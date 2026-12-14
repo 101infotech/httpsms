@@ -111,14 +111,16 @@ type Message struct {
 	NotificationScheduledAt *time.Time `json:"scheduled_at" example:"2022-06-05T14:26:09.527976+03:00" validate:"optional"`
 	SentAt                  *time.Time `json:"sent_at" example:"2022-06-05T14:26:09.527976+03:00" validate:"optional"`
 	ScheduledSendTime       *time.Time `json:"scheduled_send_time" example:"2022-06-05T14:26:09.527976+03:00" validate:"optional"`
-	DeliveredAt             *time.Time `json:"delivered_at" example:"2022-06-05T14:26:09.527976+03:00" validate:"optional"`
-	ExpiredAt               *time.Time `json:"expired_at" example:"2022-06-05T14:26:09.527976+03:00" validate:"optional"`
-	FailedAt                *time.Time `json:"failed_at" example:"2022-06-05T14:26:09.527976+03:00" validate:"optional"`
-	CanBePolled             bool       `json:"-" example:"false" swaggerignore:"true"`
-	SendAttemptCount        uint       `json:"send_attempt_count" example:"0"`
-	MaxSendAttempts         uint       `json:"max_send_attempts" example:"1"`
-	ReceivedAt              *time.Time `json:"received_at" example:"2022-06-05T14:26:09.527976+03:00" validate:"optional"`
-	FailureReason           *string    `json:"failure_reason" example:"UNKNOWN" validate:"optional"`
+	// DispatchAt is when a bulk message's batch is released to the phone queue. It is cleared once released.
+	DispatchAt       *time.Time `json:"dispatch_at" gorm:"index" example:"2022-06-05T14:26:09.527976+03:00" validate:"optional"`
+	DeliveredAt      *time.Time `json:"delivered_at" example:"2022-06-05T14:26:09.527976+03:00" validate:"optional"`
+	ExpiredAt        *time.Time `json:"expired_at" example:"2022-06-05T14:26:09.527976+03:00" validate:"optional"`
+	FailedAt         *time.Time `json:"failed_at" example:"2022-06-05T14:26:09.527976+03:00" validate:"optional"`
+	CanBePolled      bool       `json:"-" example:"false" swaggerignore:"true"`
+	SendAttemptCount uint       `json:"send_attempt_count" example:"0"`
+	MaxSendAttempts  uint       `json:"max_send_attempts" example:"1"`
+	ReceivedAt       *time.Time `json:"received_at" example:"2022-06-05T14:26:09.527976+03:00" validate:"optional"`
+	FailureReason    *string    `json:"failure_reason" example:"UNKNOWN" validate:"optional"`
 }
 
 // IsSending determines if a message is being sent

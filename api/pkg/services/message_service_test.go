@@ -403,3 +403,20 @@ func (l *noopLogger) Warn(_ error)                            {}
 func (l *noopLogger) Debug(_ string)                          {}
 func (l *noopLogger) Fatal(_ error)                           {}
 func (l *noopLogger) Printf(_ string, _ ...interface{})       {}
+
+func TestPlanBulkBatchesGroupsFifteenPerInterval(t *testing.T) {
+	start := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+
+	times := planBulkBatches(start, time.Minute, 31)
+
+	require.Len(t, times, 31)
+	assert.Equal(t, start, times[0])
+	assert.Equal(t, start, times[14])
+	assert.Equal(t, start.Add(time.Minute), times[15])
+	assert.Equal(t, start.Add(time.Minute), times[29])
+	assert.Equal(t, start.Add(2*time.Minute), times[30])
+}
+
+func TestPlanBulkBatchesEmpty(t *testing.T) {
+	assert.Empty(t, planBulkBatches(time.Now(), time.Minute, 0))
+}

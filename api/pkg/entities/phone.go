@@ -15,6 +15,19 @@ const DefaultMessagesPerMinute uint = 12
 // MaxMessagesPerMinute is the highest per-SIM rate allowed; two SIMs at 15 reach Android's 30 per minute limit.
 const MaxMessagesPerMinute uint = 15
 
+// BulkBatchSize is how many bulk messages are released to a phone in one batch.
+const BulkBatchSize = int(MaxMessagesPerMinute)
+
+// BulkBatchInterval returns the gap between bulk batches for a phone, so the phone's
+// own send rate can always finish one batch before the next is released.
+// At 15 per minute a batch of 15 goes out every minute; at 12 per minute every 75 seconds.
+func BulkBatchInterval(messagesPerMinute uint) time.Duration {
+	if messagesPerMinute == 0 || messagesPerMinute > MaxMessagesPerMinute {
+		messagesPerMinute = MaxMessagesPerMinute
+	}
+	return time.Duration(BulkBatchSize) * time.Minute / time.Duration(messagesPerMinute)
+}
+
 // Phone represents an android phone which has installed the http sms app
 type Phone struct {
 	ID                    uuid.UUID  `json:"id" gorm:"primaryKey;type:uuid;" example:"32343a19-da5e-4b1b-a767-3298a73703cb"`

@@ -539,6 +539,8 @@ type MessageSendParams struct {
 	UserID            entities.UserID
 	RequestReceivedAt time.Time
 	Index             int
+	// DispatchAt holds a bulk message until its batch is due. The batch worker releases it to the phone queue.
+	DispatchAt *time.Time
 }
 
 // SendMessage a new message
@@ -572,9 +574,14 @@ func (service *MessageService) SendMessage(ctx context.Context, params MessageSe
 	}
 	ctxLogger.Info(fmt.Sprintf("created event [%s] with id [%s] and message id [%s] and user [%s]", event.Type(), event.ID(), eventPayload.MessageID, eventPayload.UserID))
 
-	message, err := service.storeSentMessage(ctx, eventPayload)
+	message, err := service.storeSentMessage(ctx, eventPayload, params.DispatchAt)
 	if err != nil {
 		return nil, service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot store message with id [%s]", eventPayload.MessageID))
+	}
+
+	if params.DispatchAt != nil {
+		ctxLogger.Info(fmt.Sprintf("message [%s] held for bulk batch at [%s]", eventPayload.MessageID, params.DispatchAt.String()))
+		return message, nil
 	}
 
 	timeout := service.getSendDelay(ctxLogger, eventPayload, params, messagesPerMinute)
@@ -584,6 +591,84 @@ func (service *MessageService) SendMessage(ctx context.Context, params MessageSe
 
 	ctxLogger.Info(fmt.Sprintf("[%s] event with ID [%s] dispatched succesfully for message [%s] with user [%s] and delay [%s]", event.Type(), event.ID(), eventPayload.MessageID, eventPayload.UserID, timeout))
 	return message, err
+}
+
+// bulkBatchSource is the event source used when the batch worker releases bulk messages
+const bulkBatchSource = "/v1/bulk-batches"
+
+// PlanBulkDispatch returns a release time for each of count bulk messages from owner.
+// Messages are grouped into batches of entities.BulkBatchSize, one batch per entities.BulkBatchInterval,
+// and new batches start after any batch already waiting for the same phone.
+func (service *MessageService) PlanBulkDispatch(ctx context.Context, userID entities.UserID, owner string, count int) ([]time.Time, error) {
+	ctx, span := service.tracer.Start(ctx)
+	defer span.End()
+
+	_, _, messagesPerMinute := service.phoneSettings(ctx, userID, owner)
+	interval := entities.BulkBatchInterval(messagesPerMinute)
+
+	now := time.Now().UTC()
+	start := now
+	last, err := service.repository.LastDispatchAt(ctx, userID, owner)
+	if err != nil {
+		return nil, service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot plan bulk batches for owner [%s]", owner))
+	}
+	if last != nil && !last.Before(now) {
+		start = last.UTC().Add(interval)
+	}
+
+	return planBulkBatches(start, interval, count), nil
+}
+
+// planBulkBatches spreads count messages into batches of entities.BulkBatchSize starting at start, one batch per interval.
+func planBulkBatches(start time.Time, interval time.Duration, count int) []time.Time {
+	times := make([]time.Time, count)
+	for index := range times {
+		times[index] = start.Add(time.Duration(index/entities.BulkBatchSize) * interval)
+	}
+	return times
+}
+
+// DispatchDueBatches releases bulk messages whose batch is due to the phone queue and returns how many were released.
+func (service *MessageService) DispatchDueBatches(ctx context.Context, limit int) (int, error) {
+	ctx, span, ctxLogger := service.tracer.StartWithLogger(ctx, service.logger)
+	defer span.End()
+
+	messages, err := service.repository.ClaimDueBatchMessages(ctx, time.Now().UTC(), limit)
+	if err != nil {
+		return 0, service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot claim due bulk batches"))
+	}
+
+	released := 0
+	for _, message := range messages {
+		event, err := service.createMessageAPISentEvent(bulkBatchSource, events.MessageAPISentPayload{
+			MessageID:         message.ID,
+			UserID:            message.UserID,
+			Encrypted:         message.Encrypted,
+			MaxSendAttempts:   message.MaxSendAttempts,
+			RequestID:         message.RequestID,
+			Owner:             message.Owner,
+			Contact:           message.Contact,
+			RequestReceivedAt: message.RequestReceivedAt,
+			Content:           message.Content,
+			Attachments:       message.Attachments,
+			SIM:               message.SIM,
+		})
+		if err != nil {
+			ctxLogger.Error(stacktrace.Propagatef(err, "cannot create event for bulk message [%s]", message.ID))
+			continue
+		}
+
+		if err = service.eventDispatcher.Dispatch(ctx, event); err != nil {
+			ctxLogger.Error(stacktrace.Propagatef(err, "cannot dispatch event for bulk message [%s]", message.ID))
+			continue
+		}
+		released++
+	}
+
+	if released > 0 {
+		ctxLogger.Info(fmt.Sprintf("released [%d] bulk messages to the phone queue", released))
+	}
+	return released, nil
 }
 
 // MissedCallParams parameters for sending a new message
@@ -1144,7 +1229,7 @@ func (service *MessageService) phoneSettings(ctx context.Context, userID entitie
 }
 
 // storeSentMessage a new message
-func (service *MessageService) storeSentMessage(ctx context.Context, payload events.MessageAPISentPayload) (*entities.Message, error) {
+func (service *MessageService) storeSentMessage(ctx context.Context, payload events.MessageAPISentPayload, dispatchAt *time.Time) (*entities.Message, error) {
 	ctx, span := service.tracer.Start(ctx)
 	defer span.End()
 
@@ -1166,6 +1251,7 @@ func (service *MessageService) storeSentMessage(ctx context.Context, payload eve
 		SIM:               payload.SIM,
 		Encrypted:         payload.Encrypted,
 		ScheduledSendTime: payload.ScheduledSendTime,
+		DispatchAt:        dispatchAt,
 		Type:              entities.MessageTypeMobileTerminated,
 		Status:            entities.MessageStatusPending,
 		RequestReceivedAt: payload.RequestReceivedAt,

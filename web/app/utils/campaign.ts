@@ -74,3 +74,38 @@ export function failureReasonLabel(reason?: string | null): string {
   if (!reason) return '—'
   return legacyFailureReasons[reason.trim()] ?? reason
 }
+
+// Bulk sends are released to the phone in batches of 15 (the per-SIM policy limit).
+export const BULK_BATCH_SIZE = 15
+
+export interface BulkBatchPlan {
+  batches: number
+  intervalSeconds: number
+  durationMinutes: number
+}
+
+// Mirrors the API: one batch of 15 per interval, where the interval lets the
+// phone's own send rate finish a batch (60s at 15/min, 75s at 12/min).
+export function bulkBatchPlan(
+  recipients: number,
+  messagesPerMinute?: number | null,
+): BulkBatchPlan {
+  const rate =
+    !messagesPerMinute || messagesPerMinute > BULK_BATCH_SIZE
+      ? BULK_BATCH_SIZE
+      : messagesPerMinute
+  const intervalSeconds = Math.round((BULK_BATCH_SIZE * 60) / rate)
+  const batches = recipients > 0 ? Math.ceil(recipients / BULK_BATCH_SIZE) : 0
+  return {
+    batches,
+    intervalSeconds,
+    durationMinutes: Math.ceil((batches * intervalSeconds) / 60),
+  }
+}
+
+export function formatDuration(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  return rest ? `${hours} h ${rest} min` : `${hours} h`
+}

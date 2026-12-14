@@ -3,6 +3,7 @@ import {
   mdiAccountGroupOutline,
   mdiAlertCircleOutline,
   mdiArrowLeft,
+  mdiClockOutline,
   mdiMicrosoftExcel,
   mdiOpenInNew,
   mdiRefresh,
@@ -18,7 +19,13 @@ import type {
 } from '~~/shared/types/api'
 import { ErrorMessages } from '~/utils/errors'
 import { getApiErrorMessage, toApiError } from '~/utils/api-error'
-import { campaignFailedCount, cleanCampaignName } from '~/utils/campaign'
+import {
+  BULK_BATCH_SIZE,
+  bulkBatchPlan,
+  campaignFailedCount,
+  cleanCampaignName,
+  formatDuration,
+} from '~/utils/campaign'
 import capitalize from '~/utils/capitalize'
 
 definePageMeta({
@@ -268,6 +275,23 @@ watch(
   },
   { deep: true },
 )
+
+const batchPlan = computed(() =>
+  bulkBatchPlan(
+    recipients.value.valid.length,
+    selectedPhone.value?.messages_per_minute,
+  ),
+)
+
+const batchSummary = computed(() => {
+  const plan = batchPlan.value
+  if (plan.batches === 0) return ''
+  const gap =
+    plan.intervalSeconds === 60
+      ? 'every minute'
+      : `every ${plan.intervalSeconds} s`
+  return `${pluralize(plan.batches, 'batch', 'batches')} of up to ${BULK_BATCH_SIZE}, one ${gap} · about ${formatDuration(plan.durationMinutes)}`
+})
 
 function openConfirmSend() {
   if (!canSend.value) return
@@ -625,6 +649,14 @@ onMounted(async () => {
                       </span>
                     </div>
 
+                    <div
+                      v-if="batchSummary"
+                      class="d-flex align-center ga-1 mt-2 text-caption text-medium-emphasis"
+                    >
+                      <VIcon :icon="mdiClockOutline" size="16" />
+                      <span>{{ batchSummary }}</span>
+                    </div>
+
                     <VExpansionPanels
                       v-if="recipients.invalid.length"
                       variant="accordion"
@@ -894,8 +926,11 @@ onMounted(async () => {
           Send to
           <strong>{{ recipients.valid.length }} recipients</strong>
           from
-          <strong>{{ fromLabel }}</strong
-          >? Messages are queued on your phone and may take a while to send.
+          <strong>{{ fromLabel }}</strong>? They go out in
+          {{ pluralize(batchPlan.batches, 'batch', 'batches') }} of up to
+          {{ BULK_BATCH_SIZE }}, taking about
+          <strong>{{ formatDuration(batchPlan.durationMinutes) }}</strong>.
+          Batches keep going even if the server restarts.
         </VCardText>
         <VCardActions class="pb-4">
           <VBtn

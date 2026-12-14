@@ -154,6 +154,53 @@ func (repository *gormMessageRepository) ResendBulkMessages(ctx context.Context,
 	return messages, nil
 }
 
+// LastDispatchAt returns the latest batch release time still waiting for a phone
+func (repository *gormMessageRepository) LastDispatchAt(ctx context.Context, userID entities.UserID, owner string) (*time.Time, error) {
+	ctx, span := repository.tracer.Start(ctx)
+	defer span.End()
+
+	var last *time.Time
+	err := repository.db.WithContext(ctx).
+		Model(&entities.Message{}).
+		Select("MAX(dispatch_at)").
+		Where("user_id = ?", userID).
+		Where("owner = ?", owner).
+		Where("status = ?", entities.MessageStatusPending).
+		Where("dispatch_at IS NOT NULL").
+		Scan(&last).Error
+	if err != nil {
+		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot load last dispatch time for owner [%s] and user [%s]", owner, userID))
+	}
+
+	return last, nil
+}
+
+// ClaimDueBatchMessages clears DispatchAt on due pending messages and returns them
+func (repository *gormMessageRepository) ClaimDueBatchMessages(ctx context.Context, now time.Time, limit int) ([]*entities.Message, error) {
+	ctx, span := repository.tracer.Start(ctx)
+	defer span.End()
+
+	messages := make([]*entities.Message, 0, limit)
+	err := repository.db.WithContext(ctx).Raw(`
+		UPDATE messages
+		SET dispatch_at = NULL,
+			updated_at = ?
+		WHERE id IN (
+			SELECT id FROM messages
+			WHERE dispatch_at IS NOT NULL AND dispatch_at <= ? AND status = ?
+			ORDER BY dispatch_at ASC
+			LIMIT ?
+			FOR UPDATE SKIP LOCKED
+		)
+		RETURNING *
+	`, now, now, entities.MessageStatusPending, limit).Scan(&messages).Error
+	if err != nil {
+		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot claim due batch messages"))
+	}
+
+	return messages, nil
+}
+
 func (repository *gormMessageRepository) DeleteAllForUser(ctx context.Context, userID entities.UserID) error {
 	ctx, span := repository.tracer.Start(ctx)
 	defer span.End()

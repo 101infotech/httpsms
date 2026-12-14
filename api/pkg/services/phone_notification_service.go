@@ -228,6 +228,39 @@ func (service *PhoneNotificationService) sendPhoneNotification(
 	return result, transport, nil
 }
 
+// staleNotificationGrace is how overdue a pending notification must be before it is treated as lost
+const staleNotificationGrace = 2 * time.Minute
+
+// staleNotificationWindow limits recovery to recently lost notifications, so old messages are never sent late
+const staleNotificationWindow = time.Hour
+
+// RecoverStaleNotifications re-sends pending notifications whose timer was lost, for example when the server restarted.
+// Only notifications due in the last staleNotificationWindow, for messages still waiting to send, are recovered.
+func (service *PhoneNotificationService) RecoverStaleNotifications(ctx context.Context, limit int) (int, error) {
+	ctx, span, ctxLogger := service.tracer.StartWithLogger(ctx, service.logger)
+	defer span.End()
+
+	now := time.Now().UTC()
+	notifications, err := service.phoneNotificationRepository.ClaimStalePending(ctx, now.Add(-staleNotificationWindow), now.Add(-staleNotificationGrace), limit)
+	if err != nil {
+		return 0, service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot claim stale phone notifications"))
+	}
+
+	recovered := 0
+	for _, notification := range notifications {
+		if err = service.dispatchMessageNotificationSend(ctx, "/v1/notification-recovery", notification); err != nil {
+			ctxLogger.Error(stacktrace.Propagatef(err, "cannot re-send stale notification [%s]", notification.ID))
+			continue
+		}
+		recovered++
+	}
+
+	if recovered > 0 {
+		ctxLogger.Info(fmt.Sprintf("re-sent [%d] phone notifications that were lost", recovered))
+	}
+	return recovered, nil
+}
+
 // PhoneNotificationScheduleParams are parameters for sending a notification
 type PhoneNotificationScheduleParams struct {
 	UserID            entities.UserID

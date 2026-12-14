@@ -2,6 +2,7 @@ package entities
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -82,4 +83,11 @@ func TestPhoneNotificationTransportDoesNotExposeMalformedToken(t *testing.T) {
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), token)
 	assert.NotContains(t, err.Error(), "customer-secret")
+}
+
+func TestBulkBatchInterval(t *testing.T) {
+	assert.Equal(t, time.Minute, BulkBatchInterval(15))
+	assert.Equal(t, 75*time.Second, BulkBatchInterval(12))
+	assert.Equal(t, time.Minute, BulkBatchInterval(0))
+	assert.Equal(t, time.Minute, BulkBatchInterval(30))
 }

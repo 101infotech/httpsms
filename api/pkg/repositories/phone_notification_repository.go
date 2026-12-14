@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -25,4 +26,8 @@ type PhoneNotificationRepository interface {
 
 	// DeleteByMessageID deletes entities.PhoneNotification for a message and user
 	DeleteByMessageID(ctx context.Context, userID entities.UserID, messageID uuid.UUID) error
+
+	// ClaimStalePending returns pending notifications that were due between notBefore and dueBefore but never sent
+	// (for example because the server restarted), for messages still waiting to send. Claimed rows get ScheduledAt = now.
+	ClaimStalePending(ctx context.Context, notBefore time.Time, dueBefore time.Time, limit int) ([]*entities.PhoneNotification, error)
 }
