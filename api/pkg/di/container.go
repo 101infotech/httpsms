@@ -247,7 +247,26 @@ func (container *Container) GormLogger() gormLogger.Interface {
 }
 
 func (container *Container) connect(dsn string, config *gorm.Config) (db *gorm.DB, err error) {
-	return gorm.Open(postgres.Open(dsn), config)
+	db, err = gorm.Open(postgres.Open(dsn), config)
+	if err != nil {
+		return db, err
+	}
+
+	// Without a cap, a large bulk send opens one connection per message and exhausts
+	// Postgres (max_connections defaults to 100), so some messages silently fail to save.
+	// Two pools (DB and DedicatedDB) share the server, so each gets a share of the limit.
+	sqlDB, err := db.DB()
+	if err != nil {
+		return db, err
+	}
+	maxOpen := 30
+	if value, parseErr := strconv.Atoi(os.Getenv("DATABASE_MAX_OPEN_CONNS")); parseErr == nil && value > 0 {
+		maxOpen = value
+	}
+	sqlDB.SetMaxOpenConns(maxOpen)
+	sqlDB.SetMaxIdleConns(maxOpen / 3)
+	sqlDB.SetConnMaxIdleTime(5 * time.Minute)
+	return db, nil
 }
 
 // DedicatedDB creates an instance of gorm.DB if it has not been created already
@@ -321,7 +340,7 @@ func (container *Container) DBWithoutMigration() (db *gorm.DB) {
 		Logger:         container.GormLogger(),
 	}
 
-	db, err := gorm.Open(postgres.Open(os.Getenv("DATABASE_URL")), config)
+	db, err := container.connect(os.Getenv("DATABASE_URL"), config)
 	if err != nil {
 		container.logger.Fatal(err)
 	}
@@ -346,7 +365,7 @@ func (container *Container) DB() (db *gorm.DB) {
 		Logger:         container.GormLogger(),
 	}
 
-	db, err := gorm.Open(postgres.Open(os.Getenv("DATABASE_URL")), config)
+	db, err := container.connect(os.Getenv("DATABASE_URL"), config)
 	if err != nil {
 		container.logger.Fatal(err)
 	}
@@ -376,6 +395,16 @@ ALTER TABLE discords ADD CONSTRAINT IF NOT EXISTS uni_discords_server_id CHECK (
 		container.logger.Fatal(stacktrace.Propagatef(err, "cannot migrate %T", &entities.Message{}))
 	}
 
+	// Keeps the batch worker's "which batches are due" query fast as message history grows.
+	if err = db.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_batch_due ON messages (dispatch_at) WHERE dispatch_at IS NOT NULL AND batch_released_at IS NULL`).Error; err != nil {
+		container.logger.Fatal(stacktrace.Propagatef(err, "cannot create index idx_messages_batch_due"))
+	}
+
+	// Keeps the worker's "released but never scheduled" recovery query fast.
+	if err = db.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_batch_released_pending ON messages (batch_released_at) WHERE status = 'pending' AND batch_released_at IS NOT NULL`).Error; err != nil {
+		container.logger.Fatal(stacktrace.Propagatef(err, "cannot create index idx_messages_batch_released_pending"))
+	}
+
 	if err = db.AutoMigrate(&entities.MessageThread{}); err != nil {
 		container.logger.Fatal(stacktrace.Propagatef(err, "cannot migrate %T", &entities.MessageThread{}))
 	}
@@ -398,6 +427,11 @@ ALTER TABLE discords ADD CONSTRAINT IF NOT EXISTS uni_discords_server_id CHECK (
 
 	if err = db.AutoMigrate(&entities.PhoneNotification{}); err != nil {
 		container.logger.Fatal(stacktrace.Propagatef(err, "cannot migrate %T", &entities.PhoneNotification{}))
+	}
+
+	// The recovery worker looks up notifications by message.
+	if err = db.Exec(`CREATE INDEX IF NOT EXISTS idx_phone_notifications_message_id ON phone_notifications (message_id)`).Error; err != nil {
+		container.logger.Fatal(stacktrace.Propagatef(err, "cannot create index idx_phone_notifications_message_id"))
 	}
 
 	if err = db.AutoMigrate(&entities.BillingUsage{}); err != nil {

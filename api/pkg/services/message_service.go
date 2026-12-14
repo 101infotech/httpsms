@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/davecgh/go-spew/spew"
@@ -16,6 +19,7 @@ import (
 	"github.com/NdoleStudio/stacktrace"
 	cloudevents "github.com/cloudevents/sdk-go/v2"
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/NdoleStudio/httpsms/pkg/entities"
 	"github.com/NdoleStudio/httpsms/pkg/telemetry"
@@ -596,9 +600,77 @@ func (service *MessageService) SendMessage(ctx context.Context, params MessageSe
 // bulkBatchSource is the event source used when the batch worker releases bulk messages
 const bulkBatchSource = "/v1/bulk-batches"
 
+// bulkOwnerLocks serialises bulk planning per sender phone. It is package level because a
+// MessageService is created per request. The API runs as a single instance.
+var bulkOwnerLocks sync.Map
+
+// BulkSendConcurrency caps how many messages of one bulk request are stored at the same time,
+// so a large request cannot exhaust the database connection pool.
+const BulkSendConcurrency = 16
+
+// LockBulkOwners holds the planning lock for each sender phone until the returned unlock is called.
+// Planning and storing a bulk request must happen under this lock, or two requests for the same
+// phone read the same "last batch" and put their batches in the same time slot.
+func LockBulkOwners(userID entities.UserID, owners []string) (unlock func()) {
+	keys := make([]string, 0, len(owners))
+	seen := map[string]bool{}
+	for _, owner := range owners {
+		key := string(userID) + "|" + owner
+		if !seen[key] {
+			seen[key] = true
+			keys = append(keys, key)
+		}
+	}
+	sort.Strings(keys) // fixed order so two requests with several owners cannot deadlock
+
+	held := make([]*sync.Mutex, 0, len(keys))
+	for _, key := range keys {
+		value, _ := bulkOwnerLocks.LoadOrStore(key, &sync.Mutex{})
+		mutex := value.(*sync.Mutex)
+		mutex.Lock()
+		held = append(held, mutex)
+	}
+
+	return func() {
+		for index := len(held) - 1; index >= 0; index-- {
+			held[index].Unlock()
+		}
+	}
+}
+
+// SendBulkMessages stores the messages with at most BulkSendConcurrency in flight and returns
+// the stored messages (nil where storing failed) and how many succeeded.
+func (service *MessageService) SendBulkMessages(ctx context.Context, params []MessageSendParams) ([]*entities.Message, int) {
+	ctxLogger := service.tracer.CtxLogger(service.logger, trace.SpanFromContext(ctx))
+
+	responses := make([]*entities.Message, len(params))
+	var succeeded atomic.Int64
+	semaphore := make(chan struct{}, BulkSendConcurrency)
+	var wg sync.WaitGroup
+	for index := range params {
+		wg.Add(1)
+		semaphore <- struct{}{}
+		go func(index int) {
+			defer func() {
+				<-semaphore
+				wg.Done()
+			}()
+			message, err := service.SendMessage(ctx, params[index])
+			if err != nil {
+				ctxLogger.Error(stacktrace.Propagatef(err, "cannot send bulk message at index [%d] to [%s]", index, params[index].Contact))
+				return
+			}
+			responses[index] = message
+			succeeded.Add(1)
+		}(index)
+	}
+	wg.Wait()
+	return responses, int(succeeded.Load())
+}
+
 // PlanBulkDispatch returns a release time for each of count bulk messages from owner.
 // Messages are grouped into batches of entities.BulkBatchSize, one batch per entities.BulkBatchInterval,
-// and new batches start after any batch already waiting for the same phone.
+// and new batches continue after the latest batch for the same phone (topping it up if it has room).
 func (service *MessageService) PlanBulkDispatch(ctx context.Context, userID entities.UserID, owner string, count int) ([]time.Time, error) {
 	ctx, span := service.tracer.Start(ctx)
 	defer span.End()
@@ -607,23 +679,34 @@ func (service *MessageService) PlanBulkDispatch(ctx context.Context, userID enti
 	interval := entities.BulkBatchInterval(messagesPerMinute)
 
 	now := time.Now().UTC()
-	start := now
-	last, err := service.repository.LastDispatchAt(ctx, userID, owner)
+	start, alreadyInFirst := now, 0
+	last, err := service.repository.LastBatch(ctx, userID, owner)
 	if err != nil {
 		return nil, service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot plan bulk batches for owner [%s]", owner))
 	}
-	if last != nil && !last.Before(now) {
-		start = last.UTC().Add(interval)
+	if last != nil {
+		// Top up the phone's last batch if it is not full and not about to be released
+		// (a web send arrives in chunks, and each chunk would otherwise leave a part-filled batch).
+		// Otherwise start after it, even if it is already due or released, so batches never share a slot.
+		if !last.Released && last.Size < entities.BulkBatchSize && last.DispatchAt.After(now.Add(bulkTopUpMargin)) {
+			start, alreadyInFirst = last.DispatchAt, last.Size
+		} else if last.DispatchAt.Add(interval).After(start) {
+			start = last.DispatchAt.Add(interval)
+		}
 	}
 
-	return planBulkBatches(start, interval, count), nil
+	return planBulkBatches(start, interval, count, alreadyInFirst), nil
 }
 
-// planBulkBatches spreads count messages into batches of entities.BulkBatchSize starting at start, one batch per interval.
-func planBulkBatches(start time.Time, interval time.Duration, count int) []time.Time {
+// bulkTopUpMargin keeps the planner from topping up a batch the worker is about to release.
+const bulkTopUpMargin = 15 * time.Second
+
+// planBulkBatches spreads count messages into batches of entities.BulkBatchSize starting at start, one batch per
+// interval. alreadyInFirst messages are already planned in the first batch, so it only takes the rest.
+func planBulkBatches(start time.Time, interval time.Duration, count int, alreadyInFirst int) []time.Time {
 	times := make([]time.Time, count)
 	for index := range times {
-		times[index] = start.Add(time.Duration(index/entities.BulkBatchSize) * interval)
+		times[index] = start.Add(time.Duration((index+alreadyInFirst)/entities.BulkBatchSize) * interval)
 	}
 	return times
 }
@@ -633,9 +716,21 @@ func (service *MessageService) DispatchDueBatches(ctx context.Context, limit int
 	ctx, span, ctxLogger := service.tracer.StartWithLogger(ctx, service.logger)
 	defer span.End()
 
-	messages, err := service.repository.ClaimDueBatchMessages(ctx, time.Now().UTC(), limit)
+	now := time.Now().UTC()
+	messages, err := service.repository.ClaimDueBatchMessages(ctx, now, limit)
 	if err != nil {
 		return 0, service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot claim due bulk batches"))
+	}
+
+	// A release event can be lost (for example when the database refuses a connection while it is handled),
+	// leaving the message pending forever. Release those again after 5 minutes (long enough that a slow event
+	// is not mistaken for a lost one); the phone can only claim a message once.
+	stuck, err := service.repository.ReclaimStuckBatchMessages(ctx, now.Add(-time.Hour), now.Add(-5*time.Minute), limit)
+	if err != nil {
+		ctxLogger.Error(stacktrace.Propagatef(err, "cannot reclaim stuck bulk messages"))
+	} else if len(stuck) > 0 {
+		ctxLogger.Warn(stacktrace.NewErrorf("re-releasing [%d] bulk messages whose release event was lost", len(stuck)))
+		messages = append(messages, stuck...)
 	}
 
 	released := 0
@@ -669,6 +764,32 @@ func (service *MessageService) DispatchDueBatches(ctx context.Context, limit int
 		ctxLogger.Info(fmt.Sprintf("released [%d] bulk messages to the phone queue", released))
 	}
 	return released, nil
+}
+
+// RecoverLostExpiryChecks runs the expiry check for messages whose check timer was lost (for example by a restart),
+// so a message whose push the phone ignored is expired or retried instead of staying scheduled forever.
+func (service *MessageService) RecoverLostExpiryChecks(ctx context.Context, limit int) (int, error) {
+	ctx, span, ctxLogger := service.tracer.StartWithLogger(ctx, service.logger)
+	defer span.End()
+
+	messages, err := service.repository.ClaimLostExpiryChecks(ctx, 2*time.Minute, time.Now().UTC().Add(-24*time.Hour), limit)
+	if err != nil {
+		return 0, service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot claim messages with lost expiry checks"))
+	}
+
+	recovered := 0
+	for _, message := range messages {
+		if err = service.CheckExpired(ctx, MessageCheckExpired{MessageID: message.ID, UserID: message.UserID, Source: "/v1/expiry-recovery"}); err != nil {
+			ctxLogger.Error(stacktrace.Propagatef(err, "cannot run recovered expiry check for message [%s]", message.ID))
+			continue
+		}
+		recovered++
+	}
+
+	if recovered > 0 {
+		ctxLogger.Warn(stacktrace.NewErrorf("ran [%d] expiry checks that were lost", recovered))
+	}
+	return recovered, nil
 }
 
 // MissedCallParams parameters for sending a new message

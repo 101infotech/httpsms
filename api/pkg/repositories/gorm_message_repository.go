@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -154,28 +155,39 @@ func (repository *gormMessageRepository) ResendBulkMessages(ctx context.Context,
 	return messages, nil
 }
 
-// LastDispatchAt returns the latest batch release time still waiting for a phone
-func (repository *gormMessageRepository) LastDispatchAt(ctx context.Context, userID entities.UserID, owner string) (*time.Time, error) {
+// LastBatch returns the latest bulk batch planned for a phone in the last hour, released or not,
+// so a new bulk request is planned after it (or tops it up if it is not full and not yet released).
+func (repository *gormMessageRepository) LastBatch(ctx context.Context, userID entities.UserID, owner string) (*BulkBatch, error) {
 	ctx, span := repository.tracer.Start(ctx)
 	defer span.End()
 
-	var last *time.Time
-	err := repository.db.WithContext(ctx).
-		Model(&entities.Message{}).
-		Select("MAX(dispatch_at)").
-		Where("user_id = ?", userID).
-		Where("owner = ?", owner).
-		Where("status = ?", entities.MessageStatusPending).
-		Where("dispatch_at IS NOT NULL").
-		Scan(&last).Error
+	var (
+		dispatchAt sql.NullTime
+		size       int
+		released   bool
+	)
+	err := repository.db.WithContext(ctx).Raw(`
+		SELECT dispatch_at, COUNT(*), BOOL_OR(batch_released_at IS NOT NULL)
+		FROM messages
+		WHERE user_id = ? AND owner = ? AND dispatch_at > ?
+		GROUP BY dispatch_at
+		ORDER BY dispatch_at DESC
+		LIMIT 1
+	`, userID, owner, time.Now().UTC().Add(-time.Hour)).Row().Scan(&dispatchAt, &size, &released)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot load last dispatch time for owner [%s] and user [%s]", owner, userID))
+		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot load last bulk batch for owner [%s] and user [%s]", owner, userID))
+	}
+	if !dispatchAt.Valid {
+		return nil, nil
 	}
 
-	return last, nil
+	return &BulkBatch{DispatchAt: dispatchAt.Time.UTC(), Size: size, Released: released}, nil
 }
 
-// ClaimDueBatchMessages clears DispatchAt on due pending messages and returns them
+// ClaimDueBatchMessages marks due, unreleased pending bulk messages as released and returns them
 func (repository *gormMessageRepository) ClaimDueBatchMessages(ctx context.Context, now time.Time, limit int) ([]*entities.Message, error) {
 	ctx, span := repository.tracer.Start(ctx)
 	defer span.End()
@@ -183,19 +195,97 @@ func (repository *gormMessageRepository) ClaimDueBatchMessages(ctx context.Conte
 	messages := make([]*entities.Message, 0, limit)
 	err := repository.db.WithContext(ctx).Raw(`
 		UPDATE messages
-		SET dispatch_at = NULL,
+		SET batch_released_at = ?,
 			updated_at = ?
 		WHERE id IN (
 			SELECT id FROM messages
-			WHERE dispatch_at IS NOT NULL AND dispatch_at <= ? AND status = ?
+			WHERE dispatch_at IS NOT NULL AND batch_released_at IS NULL AND dispatch_at <= ? AND status = ?
 			ORDER BY dispatch_at ASC
 			LIMIT ?
 			FOR UPDATE SKIP LOCKED
 		)
 		RETURNING *
-	`, now, now, entities.MessageStatusPending, limit).Scan(&messages).Error
+	`, now, now, now, entities.MessageStatusPending, limit).Scan(&messages).Error
 	if err != nil {
 		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot claim due batch messages"))
+	}
+
+	return messages, nil
+}
+
+// ReclaimStuckBatchMessages returns released bulk messages still pending after their release event was lost
+func (repository *gormMessageRepository) ReclaimStuckBatchMessages(ctx context.Context, notBefore time.Time, releasedBefore time.Time, limit int) ([]*entities.Message, error) {
+	ctx, span := repository.tracer.Start(ctx)
+	defer span.End()
+
+	now := time.Now().UTC()
+	messages := make([]*entities.Message, 0, limit)
+	err := repository.db.WithContext(ctx).Raw(`
+		UPDATE messages
+		SET batch_released_at = ?,
+			updated_at = ?
+		WHERE id IN (
+			SELECT id FROM messages
+			WHERE status = ? AND batch_released_at IS NOT NULL AND batch_released_at >= ? AND batch_released_at < ?
+			ORDER BY batch_released_at ASC
+			LIMIT ?
+			FOR UPDATE SKIP LOCKED
+		)
+		RETURNING *
+	`, now, now, entities.MessageStatusPending, notBefore, releasedBefore, limit).Scan(&messages).Error
+	if err != nil {
+		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot reclaim stuck batch messages"))
+	}
+
+	return messages, nil
+}
+
+// ClaimLostExpiryChecks returns messages stuck in scheduled or sending because their expiry check was lost
+func (repository *gormMessageRepository) ClaimLostExpiryChecks(ctx context.Context, grace time.Duration, notBefore time.Time, limit int) ([]*entities.Message, error) {
+	ctx, span := repository.tracer.Start(ctx)
+	defer span.End()
+
+	now := time.Now().UTC()
+	messages := make([]*entities.Message, 0, limit)
+	// The expiry deadline is the phone's message expiration (default 1 hour) plus grace after the last sent push.
+	err := repository.db.WithContext(ctx).Raw(`
+		UPDATE messages
+		SET updated_at = ?
+		WHERE id IN (
+			SELECT m.id FROM messages m
+			JOIN phones p ON p.user_id = m.user_id AND p.phone_number = m.owner
+			WHERE m.status IN (?, ?)
+				AND m.updated_at >= ?
+				AND m.updated_at < CAST(? AS timestamptz) - (COALESCE(NULLIF(p.message_expiration_seconds, 0), 3600) * interval '1 second') - CAST(? AS double precision) * interval '1 second'
+				AND NOT EXISTS (
+					SELECT 1 FROM phone_notifications n
+					WHERE n.message_id::text = m.id::text AND n.status = ?
+				)
+				AND EXISTS (
+					SELECT 1 FROM phone_notifications n
+					WHERE n.message_id::text = m.id::text AND n.status = ?
+				)
+				AND (
+					SELECT MAX(n.scheduled_at) FROM phone_notifications n
+					WHERE n.message_id::text = m.id::text AND n.status = ?
+				) < CAST(? AS timestamptz) - (COALESCE(NULLIF(p.message_expiration_seconds, 0), 3600) * interval '1 second') - CAST(? AS double precision) * interval '1 second'
+			LIMIT ?
+			FOR UPDATE OF m SKIP LOCKED
+		)
+		RETURNING *
+	`,
+		now,
+		entities.MessageStatusScheduled, entities.MessageStatusSending,
+		notBefore,
+		now, grace.Seconds(),
+		entities.PhoneNotificationStatusPending,
+		entities.PhoneNotificationStatusSent,
+		entities.PhoneNotificationStatusSent,
+		now, grace.Seconds(),
+		limit,
+	).Scan(&messages).Error
+	if err != nil {
+		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot claim messages with lost expiry checks"))
 	}
 
 	return messages, nil

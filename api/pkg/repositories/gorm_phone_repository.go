@@ -49,6 +49,40 @@ func (repository *gormPhoneRepository) DeleteAllForUser(ctx context.Context, use
 	return nil
 }
 
+// ReservePushSlot atomically records a push to the phone if the previous push was at least spacing ago,
+// using the database clock so every API instance agrees. It returns how long to wait otherwise.
+func (repository *gormPhoneRepository) ReservePushSlot(ctx context.Context, phoneID uuid.UUID, spacing time.Duration) (time.Duration, error) {
+	ctx, span := repository.tracer.Start(ctx)
+	defer span.End()
+
+	reserved := repository.db.WithContext(ctx).Exec(
+		`UPDATE phones SET last_push_at = now() WHERE id = ? AND (last_push_at IS NULL OR last_push_at <= now() - CAST(? AS double precision) * interval '1 second')`,
+		phoneID, spacing.Seconds(),
+	)
+	if reserved.Error != nil {
+		return 0, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(reserved.Error, "cannot reserve push slot for phone [%s]", phoneID))
+	}
+	if reserved.RowsAffected == 1 {
+		return 0, nil
+	}
+
+	var waitSeconds float64
+	err := repository.db.WithContext(ctx).Raw(
+		`SELECT COALESCE(EXTRACT(EPOCH FROM (last_push_at + CAST(? AS double precision) * interval '1 second' - now())), 0) FROM phones WHERE id = ?`,
+		spacing.Seconds(), phoneID,
+	).Row().Scan(&waitSeconds)
+	if err != nil {
+		return 0, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot load last push time for phone [%s]", phoneID))
+	}
+
+	wait := time.Duration(waitSeconds * float64(time.Second))
+	if wait < 100*time.Millisecond {
+		// The slot freed up between the two queries; retry almost immediately.
+		wait = 100 * time.Millisecond
+	}
+	return wait, nil
+}
+
 // NullifyScheduleID sets MessageSendScheduleID to NULL for all phones referencing the given schedule
 func (repository *gormPhoneRepository) NullifyScheduleID(ctx context.Context, userID entities.UserID, scheduleID uuid.UUID) error {
 	ctx, span := repository.tracer.Start(ctx)

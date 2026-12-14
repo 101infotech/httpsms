@@ -38,6 +38,9 @@ type Phone struct {
 	MessagesPerMinute     uint       `json:"messages_per_minute" example:"1"`
 	SIM                   SIM        `json:"sim" gorm:"default:SIM1"`
 	MessageSendScheduleID *uuid.UUID `json:"message_send_schedule_id" gorm:"type:uuid" example:"32343a19-da5e-4b1b-a767-3298a73703cb" validate:"optional"`
+	// LastPushAt is when the server last pushed a message to this phone. It is only written by
+	// PhoneRepository.ReservePushSlot, so the send rate holds even if timers fire late and bunch up.
+	LastPushAt *time.Time `json:"-" gorm:"->" swaggerignore:"true"`
 
 	// PreviousPhoneNumber is the number this phone had before its most recent rename.
 	PreviousPhoneNumber *string `json:"previous_phone_number" example:"+18005550199" validate:"optional"`

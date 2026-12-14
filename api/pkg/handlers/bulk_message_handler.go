@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/NdoleStudio/httpsms/pkg/repositories"
@@ -288,6 +286,13 @@ func (h *BulkMessageHandler) Store(c fiber.Ctx) error {
 			batchCounts[message.FromPhoneNumber]++
 		}
 	}
+	owners := make([]string, 0, len(batchCounts))
+	for owner := range batchCounts {
+		owners = append(owners, owner)
+	}
+	unlock := services.LockBulkOwners(userID, owners)
+	defer unlock()
+
 	batchTimes := make(map[string][]time.Time, len(batchCounts))
 	for owner, total := range batchCounts {
 		times, err := h.messageService.PlanBulkDispatch(ctx, userID, owner, total)
@@ -309,22 +314,8 @@ func (h *BulkMessageHandler) Store(c fiber.Ctx) error {
 		}
 	}
 
-	wg := sync.WaitGroup{}
-	count := atomic.Int64{}
-	for index := range params {
-		wg.Add(1)
-		go func(param services.MessageSendParams, index int) {
-			defer wg.Done()
-			if _, err := h.messageService.SendMessage(ctx, param); err != nil {
-				ctxLogger.Error(stacktrace.Propagatef(err, "cannot send message with payload [%s] at index [%d]", spew.Sdump(param), index))
-				return
-			}
-			count.Add(1)
-		}(params[index], index)
-	}
-
-	wg.Wait()
-	return h.responseAccepted(c, fmt.Sprintf("Added %d out of %d messages to the queue", count.Load(), len(messages)))
+	_, count := h.messageService.SendBulkMessages(ctx, params)
+	return h.responseAccepted(c, fmt.Sprintf("Added %d out of %d messages to the queue", count, len(messages)))
 }
 
 func (h *BulkMessageHandler) generateRequestID(filename string) string {

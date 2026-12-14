@@ -25,6 +25,10 @@ type phoneNotificationPhoneRepository struct {
 	err   error
 }
 
+func (repository *phoneNotificationPhoneRepository) ReservePushSlot(context.Context, uuid.UUID, time.Duration) (time.Duration, error) {
+	return 0, nil
+}
+
 func (repository *phoneNotificationPhoneRepository) LoadByID(
 	_ context.Context,
 	_ entities.UserID,

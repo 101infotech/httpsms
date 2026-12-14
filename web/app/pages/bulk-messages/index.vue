@@ -326,24 +326,32 @@ async function sendCompose() {
   let sent = 0
   try {
     for (let index = 0; index < chunks.length; index++) {
-      await api('/v1/messages/bulk-send', {
-        method: 'POST',
-        body: {
-          from: composeFrom.value,
-          to: chunks[index],
-          content: composeContent.value,
-          request_id: requestId,
+      const response = await api<{ data?: (unknown | null)[] }>(
+        '/v1/messages/bulk-send',
+        {
+          method: 'POST',
+          body: {
+            from: composeFrom.value,
+            to: chunks[index],
+            content: composeContent.value,
+            request_id: requestId,
+          },
         },
-      })
-      sent += chunks[index]?.length ?? 0
+      )
+      // The API answers 200 even when some messages could not be saved, so count what was stored.
+      sent += (response.data ?? []).filter(Boolean).length
       sendProgress.value = Math.round(((index + 1) / chunks.length) * 100)
     }
 
     lastRequestId.value = requestId
     confirmSendDialog.value = false
+    const missed = recipientsToSend.length - sent
     notificationsStore.addNotification({
-      message: `${sent} messages added to the queue`,
-      type: 'success',
+      message:
+        missed > 0
+          ? `${sent} of ${recipientsToSend.length} messages added to the queue. ${missed} could not be saved; check the campaign before sending again.`
+          : `${sent} messages added to the queue`,
+      type: missed > 0 ? 'error' : 'success',
     })
   } catch (error: unknown) {
     notificationsStore.addNotification({

@@ -8,6 +8,13 @@ import (
 	"github.com/google/uuid"
 )
 
+// BulkBatch describes one planned bulk batch slot for a phone
+type BulkBatch struct {
+	DispatchAt time.Time
+	Size       int
+	Released   bool
+}
+
 // MessageRepository loads and persists an entities.Message
 type MessageRepository interface {
 	// Store a new entities.Message
@@ -43,11 +50,20 @@ type MessageRepository interface {
 	// ResendBulkMessages re-queues the failed or expired messages of a bulk message campaign for a user
 	ResendBulkMessages(ctx context.Context, userID entities.UserID, requestID string, statuses []entities.MessageStatus, limit int) ([]*entities.Message, error)
 
-	// LastDispatchAt returns the latest batch release time still waiting for a phone, or nil when none is waiting
-	LastDispatchAt(ctx context.Context, userID entities.UserID, owner string) (*time.Time, error)
+	// LastBatch returns the latest bulk batch planned for a phone in the last hour (released or not), or nil
+	LastBatch(ctx context.Context, userID entities.UserID, owner string) (*BulkBatch, error)
 
-	// ClaimDueBatchMessages clears DispatchAt on pending messages whose batch is due and returns them, so each is released once
+	// ClaimDueBatchMessages marks due, unreleased pending bulk messages as released and returns them, so each is released once
 	ClaimDueBatchMessages(ctx context.Context, now time.Time, limit int) ([]*entities.Message, error)
+
+	// ReclaimStuckBatchMessages returns bulk messages released between notBefore and releasedBefore that are still
+	// pending (their release event was lost), marking them released again now so they are not reclaimed at once
+	ReclaimStuckBatchMessages(ctx context.Context, notBefore time.Time, releasedBefore time.Time, limit int) ([]*entities.Message, error)
+
+	// ClaimLostExpiryChecks returns scheduled or sending messages whose last push was sent longer ago than the phone's
+	// expiry (plus grace) with no push still queued, i.e. their expiry check was lost. It touches updated_at so a
+	// message is claimed at most once per expiry period.
+	ClaimLostExpiryChecks(ctx context.Context, grace time.Duration, notBefore time.Time, limit int) ([]*entities.Message, error)
 
 	// GetOutstanding fetches an entities.Message which is outstanding
 	GetOutstanding(ctx context.Context, userID entities.UserID, messageID uuid.UUID, phoneNumbers []string) (*entities.Message, error)

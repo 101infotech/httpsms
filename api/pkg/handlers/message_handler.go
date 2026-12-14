@@ -3,11 +3,7 @@ package handlers
 import (
 	"fmt"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
-
-	"github.com/NdoleStudio/httpsms/pkg/entities"
 
 	"github.com/NdoleStudio/httpsms/pkg/repositories"
 	"github.com/google/uuid"
@@ -148,11 +144,14 @@ func (h *MessageHandler) BulkSend(c fiber.Ctx) error {
 		return h.responsePaymentRequired(c, *msg)
 	}
 
-	wg := sync.WaitGroup{}
 	params := request.ToMessageSendParams(h.userIDFomContext(c), c.OriginalURL())
 
 	// Hold the messages in batches of 15 so the phone sends them at the policy rate,
 	// even across server restarts. The batch worker releases each batch when it is due.
+	// Planning and storing happen under a per-phone lock so parallel requests cannot share a batch slot.
+	unlock := services.LockBulkOwners(h.userIDFomContext(c), []string{request.From})
+	defer unlock()
+
 	dispatchTimes, err := h.service.PlanBulkDispatch(ctx, h.userIDFomContext(c), request.From, len(params))
 	if err != nil {
 		ctxLogger.Error(stacktrace.Propagatef(err, "cannot plan bulk batches for [%s]", request.From))
@@ -163,26 +162,8 @@ func (h *MessageHandler) BulkSend(c fiber.Ctx) error {
 		params[index].Index = 0
 	}
 
-	responses := make([]*entities.Message, len(params))
-	count := atomic.Int64{}
-
-	for index, message := range params {
-		wg.Add(1)
-		go func(message services.MessageSendParams, index int) {
-			count.Add(1)
-			response, err := h.service.SendMessage(ctx, message)
-			if err != nil {
-				count.Add(-1)
-
-				ctxLogger.Error(stacktrace.Propagatef(err, "cannot send message with paylod [%s] at index [%d]", spew.Sdump(message), index))
-			}
-			responses[index] = response
-			wg.Done()
-		}(message, index)
-	}
-
-	wg.Wait()
-	return h.responseOK(c, fmt.Sprintf("%d out of %d messages processed successfully", count.Load(), len(responses)), responses)
+	responses, count := h.service.SendBulkMessages(ctx, params)
+	return h.responseOK(c, fmt.Sprintf("%d out of %d messages processed successfully", count, len(responses)), responses)
 }
 
 // GetOutstanding returns an entities.Message which is still to be sent by the mobile phone

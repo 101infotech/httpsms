@@ -144,6 +144,25 @@ func (service *PhoneNotificationService) Send(ctx context.Context, params *Phone
 		return service.handleNotificationFailed(ctx, errors.New(msg), params)
 	}
 
+	// Final gate for the phone's send rate: pushes are scheduled apart, but their timers can fire
+	// late and bunch up under load. If the last push was too recent, try this one again later.
+	if phone.MessagesPerMinute > 0 {
+		spacing := time.Duration(60/phone.MessagesPerMinute) * time.Second
+		wait, err := service.phoneRepository.ReservePushSlot(ctx, phone.ID, spacing)
+		if err != nil {
+			ctxLogger.Error(stacktrace.Propagatef(err, "cannot reserve push slot for phone [%s]; sending anyway", phone.ID))
+		} else if wait > 0 {
+			ctxLogger.Info(fmt.Sprintf("delaying notification [%s] for phone [%s] by [%s] to keep the send rate", params.PhoneNotificationID, phone.ID, wait))
+			return service.dispatchMessageNotificationSend(ctx, params.Source, &entities.PhoneNotification{
+				ID:          params.PhoneNotificationID,
+				MessageID:   params.MessageID,
+				UserID:      params.UserID,
+				PhoneID:     params.PhoneID,
+				ScheduledAt: time.Now().UTC().Add(wait),
+			})
+		}
+	}
+
 	ttl := phone.MessageExpirationDuration()
 	result, transport, err := service.sendPhoneNotification(ctx, phone, &messaging.Message{
 		Data: map[string]string{

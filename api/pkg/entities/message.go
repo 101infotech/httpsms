@@ -111,8 +111,10 @@ type Message struct {
 	NotificationScheduledAt *time.Time `json:"scheduled_at" example:"2022-06-05T14:26:09.527976+03:00" validate:"optional"`
 	SentAt                  *time.Time `json:"sent_at" example:"2022-06-05T14:26:09.527976+03:00" validate:"optional"`
 	ScheduledSendTime       *time.Time `json:"scheduled_send_time" example:"2022-06-05T14:26:09.527976+03:00" validate:"optional"`
-	// DispatchAt is when a bulk message's batch is released to the phone queue. It is cleared once released.
-	DispatchAt       *time.Time `json:"dispatch_at" gorm:"index" example:"2022-06-05T14:26:09.527976+03:00" validate:"optional"`
+	// DispatchAt is when a bulk message's batch is due to be released to the phone queue. It is kept after release.
+	DispatchAt *time.Time `json:"dispatch_at" gorm:"index" example:"2022-06-05T14:26:09.527976+03:00" validate:"optional"`
+	// BatchReleasedAt is when the batch worker released this bulk message to the phone queue.
+	BatchReleasedAt  *time.Time `json:"batch_released_at" example:"2022-06-05T14:26:09.527976+03:00" validate:"optional"`
 	DeliveredAt      *time.Time `json:"delivered_at" example:"2022-06-05T14:26:09.527976+03:00" validate:"optional"`
 	ExpiredAt        *time.Time `json:"expired_at" example:"2022-06-05T14:26:09.527976+03:00" validate:"optional"`
 	FailedAt         *time.Time `json:"failed_at" example:"2022-06-05T14:26:09.527976+03:00" validate:"optional"`

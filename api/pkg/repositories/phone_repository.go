@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -12,6 +13,10 @@ import (
 type PhoneRepository interface {
 	// Save Upsert a new entities.Phone
 	Save(ctx context.Context, phone *entities.Phone) error
+
+	// ReservePushSlot atomically records a push to the phone if the previous push was at least spacing ago.
+	// It returns 0 when the push may go now, or how long to wait before trying again.
+	ReservePushSlot(ctx context.Context, phoneID uuid.UUID, spacing time.Duration) (time.Duration, error)
 
 	// Index entities.Phone of a user
 	Index(ctx context.Context, userID entities.UserID, params IndexParams) (*[]entities.Phone, error)

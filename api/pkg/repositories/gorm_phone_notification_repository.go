@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -36,7 +37,8 @@ func NewGormPhoneNotificationRepository(
 }
 
 // ClaimStalePending returns pending notifications that were due in the window but never sent, for messages still waiting.
-// The claimed rows get ScheduledAt = now so they are not claimed again by the next sweep.
+// Each claimed notification gets a new ScheduledAt after the phone's current queue, spaced at the phone's send rate,
+// so recovering many lost notifications never sends a burst to one phone.
 func (repository *gormPhoneNotificationRepository) ClaimStalePending(
 	ctx context.Context,
 	notBefore time.Time,
@@ -46,31 +48,86 @@ func (repository *gormPhoneNotificationRepository) ClaimStalePending(
 	ctx, span := repository.tracer.Start(ctx)
 	defer span.End()
 
-	now := time.Now().UTC()
-	notifications := make([]*entities.PhoneNotification, 0, limit)
-	// message_id is stored as text while messages.id is a uuid, so compare as text.
-	err := repository.db.WithContext(ctx).Raw(`
-		UPDATE phone_notifications
-		SET scheduled_at = ?,
-			updated_at = ?
-		WHERE id IN (
-			SELECT n.id FROM phone_notifications n
+	claimed := make([]*entities.PhoneNotification, 0, limit)
+	err := crdbgorm.ExecuteTx(ctx, repository.db, nil, func(tx *gorm.DB) error {
+		claimed = claimed[:0]
+		stale := make([]*entities.PhoneNotification, 0, limit)
+		// message_id is stored as text while messages.id is a uuid, so compare as text.
+		err := tx.WithContext(ctx).Raw(`
+			SELECT n.* FROM phone_notifications n
 			JOIN messages m ON m.id::text = n.message_id::text
 			WHERE n.status = ?
 				AND n.scheduled_at >= ?
 				AND n.scheduled_at < ?
 				AND m.status = ?
-			ORDER BY n.scheduled_at ASC
+			ORDER BY n.phone_id, n.scheduled_at ASC
 			LIMIT ?
 			FOR UPDATE OF n SKIP LOCKED
-		)
-		RETURNING *
-	`, now, now, entities.PhoneNotificationStatusPending, notBefore, dueBefore, entities.MessageStatusScheduled, limit).Scan(&notifications).Error
+		`, entities.PhoneNotificationStatusPending, notBefore, dueBefore, entities.MessageStatusScheduled, limit).Scan(&stale).Error
+		if err != nil {
+			return stacktrace.Propagatef(err, "cannot load stale pending notifications")
+		}
+
+		byPhone := map[uuid.UUID][]*entities.PhoneNotification{}
+		phoneIDs := make([]uuid.UUID, 0)
+		for _, notification := range stale {
+			if _, ok := byPhone[notification.PhoneID]; !ok {
+				phoneIDs = append(phoneIDs, notification.PhoneID)
+			}
+			byPhone[notification.PhoneID] = append(byPhone[notification.PhoneID], notification)
+		}
+
+		now := time.Now().UTC()
+		for _, phoneID := range phoneIDs {
+			// Same lock the scheduler takes, so recovered and new notifications never share a slot.
+			var messagesPerMinute uint
+			if err = tx.WithContext(ctx).
+				Raw("SELECT messages_per_minute FROM phones WHERE id = ? FOR UPDATE", phoneID).
+				Row().Scan(&messagesPerMinute); err != nil {
+				return stacktrace.Propagatef(err, "cannot lock phone [%s] for recovery", phoneID)
+			}
+
+			spacing := time.Duration(0)
+			if messagesPerMinute > 0 {
+				spacing = time.Duration(60/messagesPerMinute) * time.Second
+			}
+
+			ids := make([]uuid.UUID, 0, len(byPhone[phoneID]))
+			for _, notification := range byPhone[phoneID] {
+				ids = append(ids, notification.ID)
+			}
+
+			var last sql.NullTime
+			if err = tx.WithContext(ctx).
+				Raw("SELECT MAX(scheduled_at) FROM phone_notifications WHERE phone_id = ? AND id NOT IN ?", phoneID, ids).
+				Row().Scan(&last); err != nil {
+				return stacktrace.Propagatef(err, "cannot load last notification for phone [%s]", phoneID)
+			}
+
+			next := now
+			if last.Valid && last.Time.UTC().Add(spacing).After(next) {
+				next = last.Time.UTC().Add(spacing)
+			}
+
+			for _, notification := range byPhone[phoneID] {
+				notification.ScheduledAt = next
+				notification.UpdatedAt = now
+				if err = tx.WithContext(ctx).
+					Exec("UPDATE phone_notifications SET scheduled_at = ?, updated_at = ? WHERE id = ?", next, now, notification.ID).
+					Error; err != nil {
+					return stacktrace.Propagatef(err, "cannot reschedule notification [%s]", notification.ID)
+				}
+				claimed = append(claimed, notification)
+				next = next.Add(spacing)
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot claim stale pending phone notifications"))
 	}
 
-	return notifications, nil
+	return claimed, nil
 }
 
 // DeleteAllForUser deletes all phone notifications that belong to a user.
@@ -162,6 +219,15 @@ func (repository *gormPhoneNotificationRepository) Schedule(
 	}
 
 	err := crdbgorm.ExecuteTx(ctx, repository.db, nil, func(tx *gorm.DB) error {
+		// Lock the phone row so notifications for one phone are scheduled one at a time.
+		// Without it, concurrent schedulers read the same "last notification" and give two
+		// messages the same slot, which breaks the phone's per-minute send limit.
+		if err := tx.WithContext(ctx).
+			Exec("SELECT id FROM phones WHERE id = ? FOR UPDATE", notification.PhoneID).
+			Error; err != nil {
+			return stacktrace.Propagatef(err, "cannot lock phone [%s] for scheduling", notification.PhoneID)
+		}
+
 		lastNotification := new(entities.PhoneNotification)
 
 		err := tx.WithContext(ctx).

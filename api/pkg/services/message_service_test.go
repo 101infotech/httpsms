@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -407,7 +408,7 @@ func (l *noopLogger) Printf(_ string, _ ...interface{})       {}
 func TestPlanBulkBatchesGroupsFifteenPerInterval(t *testing.T) {
 	start := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
 
-	times := planBulkBatches(start, time.Minute, 31)
+	times := planBulkBatches(start, time.Minute, 31, 0)
 
 	require.Len(t, times, 31)
 	assert.Equal(t, start, times[0])
@@ -418,5 +419,68 @@ func TestPlanBulkBatchesGroupsFifteenPerInterval(t *testing.T) {
 }
 
 func TestPlanBulkBatchesEmpty(t *testing.T) {
-	assert.Empty(t, planBulkBatches(time.Now(), time.Minute, 0))
+	assert.Empty(t, planBulkBatches(time.Now(), time.Minute, 0, 0))
+}
+
+func TestLockBulkOwnersSerialisesSamePhone(t *testing.T) {
+	var inside, maxInside int32
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			unlock := LockBulkOwners("user", []string{"+15550001"})
+			mu.Lock()
+			inside++
+			if inside > maxInside {
+				maxInside = inside
+			}
+			mu.Unlock()
+			time.Sleep(2 * time.Millisecond)
+			mu.Lock()
+			inside--
+			mu.Unlock()
+			unlock()
+		}()
+	}
+	wg.Wait()
+	assert.Equal(t, int32(1), maxInside)
+}
+
+func TestLockBulkOwnersDoesNotDeadlockAcrossOrders(t *testing.T) {
+	done := make(chan struct{})
+	go func() {
+		var wg sync.WaitGroup
+		for i := 0; i < 200; i++ {
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				LockBulkOwners("user", []string{"+1A", "+1B", "+1A"})()
+			}()
+			go func() {
+				defer wg.Done()
+				LockBulkOwners("user", []string{"+1B", "+1A"})()
+			}()
+		}
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("deadlock locking several phones in different orders")
+	}
+}
+
+func TestPlanBulkBatchesTopsUpPartialFirstBatch(t *testing.T) {
+	start := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+
+	// 10 messages are already planned in the first batch, so only 5 more fit there.
+	times := planBulkBatches(start, time.Minute, 20, 10)
+
+	assert.Equal(t, start, times[0])
+	assert.Equal(t, start, times[4])
+	assert.Equal(t, start.Add(time.Minute), times[5])
+	assert.Equal(t, start.Add(time.Minute), times[19])
 }
