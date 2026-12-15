@@ -4,9 +4,9 @@ import {
   mdiAccountPlus,
   mdiAlertCircleOutline,
   mdiArrowLeft,
+  mdiChevronDown,
   mdiClose,
   mdiDelete,
-  mdiDotsVertical,
   mdiFileUpload,
   mdiFilterRemoveOutline,
   mdiFilterVariant,
@@ -25,6 +25,7 @@ import {
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type {
   EntitiesContact,
+  EntitiesContactStage,
   EntitiesContactFilter,
   EntitiesContactGroup,
   EntitiesSegment,
@@ -126,12 +127,6 @@ const brandOptions = computed(() => withCounts(contactsStore.facets?.brands))
 const interestOptions = computed(() =>
   withCounts(contactsStore.facets?.interests),
 )
-const stageOptions = computed(() =>
-  CONTACT_STAGES.map((stage) => ({
-    title: `${stage.title} (${countOf(contactsStore.facets?.stages, stage.value).toLocaleString()})`,
-    value: stage.value,
-  })),
-)
 const areaOptions = computed(() =>
   CONTACT_AREAS.map((area) => ({
     title: `${area.title} (${countOf(
@@ -155,6 +150,98 @@ const consentOptions = computed(() => {
 
 const filtersActive = computed(() => hasContactFilters(contactsStore.filters))
 
+const segmentMenu = ref(false)
+const filterMenu = ref(false)
+const manageGroupsDialog = ref(false)
+
+// Stage tabs; stages with no contacts are hidden unless selected.
+const stageTabs = computed(() => [
+  {
+    value: null as EntitiesContactStage | null,
+    title: 'All',
+    count: contactsStore.facets?.total ?? 0,
+  },
+  ...CONTACT_STAGES.map((stage) => ({
+    value: stage.value as EntitiesContactStage | null,
+    title: stage.title,
+    count: countOf(contactsStore.facets?.stages, stage.value),
+  })).filter(
+    (tab) => tab.count > 0 || tab.value === contactsStore.filters.stage,
+  ),
+])
+
+const stageTitleActive = computed(() =>
+  contactsStore.filters.stage ? stageTitle(contactsStore.filters.stage) : '',
+)
+
+const groupOptions = computed(() =>
+  contactsStore.groups.map((group) => ({
+    title: `${group.name} (${group.count.toLocaleString()})`,
+    value: group.name,
+  })),
+)
+
+// The filters other than stage (which has its own tabs), as removable chips.
+const activeFilters = computed(() => {
+  const filters = contactsStore.filters
+  const chips: {
+    key: string
+    label: string
+    value: string
+    clear: () => void
+  }[] = []
+  if (filters.brand) {
+    chips.push({
+      key: 'brand',
+      label: 'Brand',
+      value: filters.brand,
+      clear: () => (contactsStore.filters.brand = null),
+    })
+  }
+  if (filters.interest) {
+    chips.push({
+      key: 'interest',
+      label: 'Interest',
+      value: filters.interest,
+      clear: () => (contactsStore.filters.interest = null),
+    })
+  }
+  if (filters.area) {
+    chips.push({
+      key: 'area',
+      label: 'Area',
+      value: areaTitle(filters.area === 'unknown' ? '' : filters.area),
+      clear: () => (contactsStore.filters.area = null),
+    })
+  }
+  if (contactsStore.group) {
+    chips.push({
+      key: 'group',
+      label: 'Group',
+      value: contactsStore.group,
+      clear: () => selectGroup(null),
+    })
+  }
+  if (filters.consent) {
+    chips.push({
+      key: 'consent',
+      label: 'SMS',
+      value: filters.consent === 'opted_out' ? 'Opted out' : 'Subscribed',
+      clear: () => (contactsStore.filters.consent = null),
+    })
+  }
+  return chips
+})
+
+function selectStage(value: EntitiesContactStage | null) {
+  contactsStore.filters.stage = value
+}
+
+function openManageGroups() {
+  filterMenu.value = false
+  manageGroupsDialog.value = true
+}
+
 const segmentDialog = ref(false)
 const segmentEditing = ref<EntitiesSegment | null>(null)
 const segmentInitialFilter = ref<Partial<EntitiesContactFilter> | null>(null)
@@ -168,12 +255,14 @@ const activeSegment = computed(
 )
 
 function selectSegment(id: string | null) {
+  segmentMenu.value = false
   if (contactsStore.segment === id) return
   contactsStore.segment = id
   resetToFirstPageAndFetch()
 }
 
 function openNewSegment(fromFilters: boolean) {
+  segmentMenu.value = false
   segmentEditing.value = null
   const current = contactsStore.filters
   segmentInitialFilter.value = fromFilters
@@ -190,6 +279,7 @@ function openNewSegment(fromFilters: boolean) {
 }
 
 function openEditSegment(segment: EntitiesSegment) {
+  segmentMenu.value = false
   segmentEditing.value = segment
   segmentInitialFilter.value = null
   segmentDialog.value = true
@@ -206,6 +296,7 @@ function onSegmentSaved(segment: EntitiesSegment) {
 }
 
 function openDeleteSegment(segment: EntitiesSegment) {
+  segmentMenu.value = false
   segmentPendingDelete.value = segment
   segmentDeleteDialog.value = true
 }
@@ -226,7 +317,12 @@ async function confirmDeleteSegment() {
 }
 
 function clearFilters() {
-  contactsStore.filters = emptyContactFilters()
+  // Clear all keeps the stage tab: it only removes the filter chips.
+  contactsStore.filters = {
+    ...emptyContactFilters(),
+    stage: contactsStore.filters.stage,
+  }
+  selectGroup(null)
 }
 
 function resetToFirstPageAndFetch() {
@@ -469,297 +565,272 @@ onBeforeUnmount(() => {
     <VContainer class="pt-0">
       <VRow>
         <VCol cols="12">
-          <div class="d-flex align-center">
-            <h1 class="text-display-large mb-1">Contacts</h1>
+          <div class="d-flex flex-wrap align-end ga-3 mt-8 mb-5">
+            <div>
+              <h1 class="text-display-large mb-1">Contacts</h1>
+              <p class="text-body-2 text-medium-emphasis mb-0">
+                {{ (contactsStore.facets?.total ?? 0).toLocaleString() }}
+                contacts
+                <template v-if="contactsStore.facets?.opted_out">
+                  ·
+                  {{ contactsStore.facets.opted_out.toLocaleString() }} can't
+                  get SMS
+                </template>
+              </p>
+            </div>
             <VSpacer />
-            <div class="mt-12">
-              <VBtn
-                variant="tonal"
-                class="ml-4 mb-4"
-                :prepend-icon="mdiFileUpload"
-                @click="openImport"
-              >
-                Import CSV
-              </VBtn>
-              <VBtn
-                class="ml-4 mb-4"
-                color="primary"
-                variant="flat"
-                :prepend-icon="mdiAccountPlus"
-                @click="openAdd"
-              >
-                Add Contact
-              </VBtn>
-            </div>
-          </div>
-          <p class="text-medium-emphasis mb-6">
-            Use Saubhagya SMS as a lightweight CRM by adding your contacts here.
-            Your message threads will show contact names instead of phone
-            numbers, making conversations easier to recognize and manage. Add
-            contacts individually, or fill in our
-            <a
-              class="text-decoration-none hover:text-decoration-underline"
-              href="/templates/httpsms-contacts.csv"
-              download
-              >CSV template</a
-            >
-            and upload it to import your contact list in bulk.
-          </p>
-
-          <VTextField
-            v-model="searchTerm"
-            :prepend-inner-icon="mdiMagnify"
-            label="Search by name, business, phone number or email"
-            variant="outlined"
-            density="compact"
-            autocomplete="search-query"
-            clearable
-            color="primary"
-            hide-details
-            class="mb-4"
-          />
-
-          <div class="d-flex flex-wrap align-center mb-3" style="gap: 8px">
-            <div class="d-flex align-center text-medium-emphasis mr-1">
-              <VIcon
-                :icon="mdiAccountMultipleCheckOutline"
-                size="small"
-                class="mr-1"
-              />
-              <span class="text-label-large">Segments</span>
-            </div>
             <VBtn
-              v-if="contactsStore.segments.length"
-              class="sg-chip"
-              :class="{ 'sg-chip--on': contactsStore.segment === null }"
-              rounded="pill"
-              variant="flat"
-              @click="selectSegment(null)"
+              variant="tonal"
+              :prepend-icon="mdiFileUpload"
+              @click="openImport"
             >
-              All contacts
+              Import CSV
             </VBtn>
-            <div
-              v-for="item in contactsStore.segments"
-              :key="item.id"
-              class="d-flex align-center"
-            >
-              <VTooltip
-                :text="
-                  item.description ||
-                  `${item.sendable_count.toLocaleString()} can receive SMS`
-                "
-              >
-                <template #activator="{ props }">
-                  <VBtn
-                    v-bind="props"
-                    class="sg-chip"
-                    :class="{
-                      'sg-chip--on': contactsStore.segment === item.id,
-                    }"
-                    rounded="pill"
-                    variant="flat"
-                    @click="selectSegment(item.id)"
-                  >
-                    {{ item.name }}
-                    <span class="sg-group-count">{{
-                      item.count.toLocaleString()
-                    }}</span>
-                  </VBtn>
-                </template>
-              </VTooltip>
-              <VMenu location="bottom end">
-                <template #activator="{ props }">
-                  <VBtn
-                    v-bind="props"
-                    :icon="mdiDotsVertical"
-                    variant="text"
-                    size="x-small"
-                    density="comfortable"
-                    :aria-label="`Actions for segment ${item.name}`"
-                  />
-                </template>
-                <VList density="compact">
-                  <VListItem
-                    :prepend-icon="mdiPencilOutline"
-                    title="Edit segment"
-                    @click="openEditSegment(item)"
-                  />
-                  <VListItem
-                    :prepend-icon="mdiTrashCanOutline"
-                    title="Delete segment"
-                    @click="openDeleteSegment(item)"
-                  />
-                </VList>
-              </VMenu>
-            </div>
             <VBtn
-              variant="text"
               color="primary"
-              :prepend-icon="mdiPlus"
-              @click="openNewSegment(false)"
+              variant="flat"
+              :prepend-icon="mdiAccountPlus"
+              @click="openAdd"
             >
-              New segment
+              Add Contact
             </VBtn>
           </div>
 
-          <div class="d-flex flex-wrap align-center mb-2" style="gap: 8px">
-            <div class="d-flex align-center text-medium-emphasis mr-1">
-              <VIcon :icon="mdiFilterVariant" size="small" class="mr-1" />
-              <span class="text-label-large">Filter</span>
-            </div>
-            <VSelect
-              v-model="contactsStore.filters.brand"
-              :items="brandOptions"
-              label="Brand"
+          <!-- Stage is the main way to look at leads, so it gets the tabs. -->
+          <div class="sg-stage-tabs mb-4" role="tablist" aria-label="Stage">
+            <button
+              v-for="tab in stageTabs"
+              :key="tab.value ?? 'all'"
+              type="button"
+              role="tab"
+              class="sg-stage-tab"
+              :class="{
+                'sg-stage-tab-on': contactsStore.filters.stage === tab.value,
+              }"
+              :aria-selected="contactsStore.filters.stage === tab.value"
+              @click="selectStage(tab.value)"
+            >
+              <span>{{ tab.title }}</span>
+              <span class="sg-stage-count">{{
+                tab.count.toLocaleString()
+              }}</span>
+            </button>
+          </div>
+
+          <div class="d-flex flex-wrap align-center ga-2 mb-2">
+            <VTextField
+              v-model="searchTerm"
+              :prepend-inner-icon="mdiMagnify"
+              placeholder="Search name, business, phone or email"
               variant="outlined"
               density="compact"
+              autocomplete="search-query"
               clearable
+              color="primary"
               hide-details
-              class="sg-filter"
+              class="sg-search"
             />
-            <VAutocomplete
-              v-model="contactsStore.filters.interest"
-              :items="interestOptions"
-              label="Interest"
-              variant="outlined"
-              density="compact"
-              clearable
-              hide-details
-              class="sg-filter"
-            />
-            <VSelect
-              v-model="contactsStore.filters.stage"
-              :items="stageOptions"
-              label="Stage"
-              variant="outlined"
-              density="compact"
-              clearable
-              hide-details
-              class="sg-filter"
-            />
-            <VSelect
-              v-model="contactsStore.filters.area"
-              :items="areaOptions"
-              label="Area"
-              variant="outlined"
-              density="compact"
-              clearable
-              hide-details
-              class="sg-filter"
-            />
-            <VSelect
-              v-model="contactsStore.filters.consent"
-              :items="consentOptions"
-              label="SMS"
-              variant="outlined"
-              density="compact"
-              clearable
-              hide-details
-              class="sg-filter"
-            />
+
+            <VMenu v-model="segmentMenu" location="bottom end" max-height="420">
+              <template #activator="{ props }">
+                <VBtn
+                  v-bind="props"
+                  variant="outlined"
+                  class="sg-toolbar-btn"
+                  :prepend-icon="mdiAccountMultipleCheckOutline"
+                  :append-icon="mdiChevronDown"
+                >
+                  <span class="text-truncate sg-toolbar-label">{{
+                    activeSegment ? activeSegment.name : 'All contacts'
+                  }}</span>
+                </VBtn>
+              </template>
+              <VList density="compact" min-width="300" class="py-1">
+                <VListSubheader>Segments</VListSubheader>
+                <VListItem
+                  title="All contacts"
+                  :active="contactsStore.segment === null"
+                  color="primary"
+                  @click="selectSegment(null)"
+                />
+                <VListItem
+                  v-for="item in contactsStore.segments"
+                  :key="item.id"
+                  :active="contactsStore.segment === item.id"
+                  color="primary"
+                  @click="selectSegment(item.id)"
+                >
+                  <VListItemTitle>{{ item.name }}</VListItemTitle>
+                  <VListItemSubtitle>
+                    {{ item.count.toLocaleString() }} contacts ·
+                    {{ item.sendable_count.toLocaleString() }} can get SMS
+                  </VListItemSubtitle>
+                  <template #append>
+                    <VBtn
+                      :icon="mdiPencilOutline"
+                      variant="text"
+                      size="x-small"
+                      :aria-label="`Edit segment ${item.name}`"
+                      @click.stop="openEditSegment(item)"
+                    />
+                    <VBtn
+                      :icon="mdiTrashCanOutline"
+                      variant="text"
+                      size="x-small"
+                      :aria-label="`Delete segment ${item.name}`"
+                      @click.stop="openDeleteSegment(item)"
+                    />
+                  </template>
+                </VListItem>
+                <VDivider class="my-1" />
+                <VListItem
+                  :prepend-icon="mdiPlus"
+                  title="New segment"
+                  base-color="primary"
+                  @click="openNewSegment(false)"
+                />
+              </VList>
+            </VMenu>
+
+            <VMenu
+              v-model="filterMenu"
+              location="bottom end"
+              :close-on-content-click="false"
+            >
+              <template #activator="{ props }">
+                <VBtn
+                  v-bind="props"
+                  variant="outlined"
+                  class="sg-toolbar-btn"
+                  :prepend-icon="mdiFilterVariant"
+                >
+                  Filters
+                  <span v-if="activeFilters.length" class="sg-group-count">{{
+                    activeFilters.length
+                  }}</span>
+                </VBtn>
+              </template>
+              <VCard min-width="320" max-width="360" class="pa-4">
+                <div class="d-flex flex-column ga-3">
+                  <VSelect
+                    v-model="contactsStore.filters.brand"
+                    :items="brandOptions"
+                    label="Brand"
+                    variant="outlined"
+                    density="compact"
+                    clearable
+                    hide-details
+                  />
+                  <VAutocomplete
+                    v-model="contactsStore.filters.interest"
+                    :items="interestOptions"
+                    label="Interest"
+                    variant="outlined"
+                    density="compact"
+                    clearable
+                    hide-details
+                  />
+                  <VSelect
+                    v-model="contactsStore.filters.area"
+                    :items="areaOptions"
+                    label="Area"
+                    variant="outlined"
+                    density="compact"
+                    clearable
+                    hide-details
+                  />
+                  <VSelect
+                    :model-value="contactsStore.group"
+                    :items="groupOptions"
+                    label="Group"
+                    variant="outlined"
+                    density="compact"
+                    clearable
+                    hide-details
+                    @update:model-value="selectGroup($event ?? null)"
+                  />
+                  <VSelect
+                    v-model="contactsStore.filters.consent"
+                    :items="consentOptions"
+                    label="SMS"
+                    variant="outlined"
+                    density="compact"
+                    clearable
+                    hide-details
+                  />
+                </div>
+                <div class="d-flex align-center mt-4">
+                  <VBtn
+                    v-if="contactsStore.groups.length"
+                    variant="text"
+                    size="small"
+                    :prepend-icon="mdiTagOutline"
+                    @click="openManageGroups"
+                  >
+                    Manage groups
+                  </VBtn>
+                  <VSpacer />
+                  <VBtn
+                    variant="flat"
+                    color="primary"
+                    size="small"
+                    @click="filterMenu = false"
+                  >
+                    Done
+                  </VBtn>
+                </div>
+              </VCard>
+            </VMenu>
+          </div>
+
+          <div
+            v-if="activeFilters.length"
+            class="d-flex flex-wrap align-center ga-2 mb-2"
+          >
+            <VChip
+              v-for="chip in activeFilters"
+              :key="chip.key"
+              size="small"
+              closable
+              @click:close="chip.clear()"
+            >
+              <span class="text-medium-emphasis mr-1">{{ chip.label }}:</span>
+              {{ chip.value }}
+            </VChip>
             <VBtn
-              v-if="filtersActive"
               variant="text"
+              size="small"
               :prepend-icon="mdiFilterRemoveOutline"
               @click="clearFilters"
             >
-              Clear
+              Clear all
             </VBtn>
+          </div>
+
+          <div class="d-flex flex-wrap align-center ga-2 mb-3">
+            <p class="text-body-2 text-medium-emphasis mb-0">
+              <strong class="text-high-emphasis">{{
+                contactsStore.total.toLocaleString()
+              }}</strong>
+              {{ contactsStore.total === 1 ? 'contact' : 'contacts' }}
+              <template v-if="activeSegment">
+                in <strong>{{ activeSegment.name }}</strong></template
+              >
+              <template v-if="stageTitleActive">
+                · {{ stageTitleActive }}</template
+              >
+            </p>
+            <VSpacer />
             <VBtn
               v-if="filtersActive || contactsStore.group"
-              variant="tonal"
+              variant="text"
               color="primary"
+              size="small"
               :prepend-icon="mdiContentSaveOutline"
               @click="openNewSegment(true)"
             >
               Save as segment
             </VBtn>
-          </div>
-          <p class="text-body-2 text-medium-emphasis mb-4">
-            <template v-if="activeSegment">
-              Segment <strong>{{ activeSegment.name }}</strong>{{
-                filtersActive || searchTerm ? ' (narrowed by filters)' : ''
-              }}: {{ contactsStore.total.toLocaleString() }} contacts
-            </template>
-            <template
-              v-else-if="filtersActive || contactsStore.group || searchTerm"
-            >
-              {{ contactsStore.total.toLocaleString() }} of
-              {{ (contactsStore.facets?.total ?? 0).toLocaleString() }}
-              contacts match
-            </template>
-            <template v-else>
-              {{
-                (
-                  contactsStore.facets?.total ?? contactsStore.total
-                ).toLocaleString()
-              }}
-              contacts
-            </template>
-            <template v-if="contactsStore.facets?.opted_out">
-              · {{ contactsStore.facets.opted_out.toLocaleString() }} opted out
-              of SMS
-            </template>
-          </p>
-
-          <div
-            v-if="contactsStore.groups.length"
-            class="d-flex flex-wrap align-center mb-4"
-            style="gap: 8px"
-          >
-            <div class="d-flex align-center text-medium-emphasis mr-1">
-              <VIcon :icon="mdiTagOutline" size="small" class="mr-1" />
-              <span class="text-label-large">Groups</span>
-            </div>
-            <VBtn
-              class="sg-chip"
-              :class="{ 'sg-chip--on': contactsStore.group === null }"
-              rounded="pill"
-              variant="flat"
-              @click="selectGroup(null)"
-            >
-              All
-            </VBtn>
-            <div
-              v-for="group in contactsStore.groups"
-              :key="group.name"
-              class="d-flex align-center"
-            >
-              <VBtn
-                class="sg-chip"
-                :class="{ 'sg-chip--on': contactsStore.group === group.name }"
-                rounded="pill"
-                variant="flat"
-                @click="selectGroup(group.name)"
-              >
-                {{ group.name }}
-                <span class="sg-group-count">{{ group.count }}</span>
-              </VBtn>
-              <VMenu location="bottom end">
-                <template #activator="{ props }">
-                  <VBtn
-                    v-bind="props"
-                    :icon="mdiDotsVertical"
-                    variant="text"
-                    size="x-small"
-                    density="comfortable"
-                    :aria-label="`Actions for group ${group.name}`"
-                  />
-                </template>
-                <VList density="compact">
-                  <VListItem
-                    :prepend-icon="mdiPencilOutline"
-                    title="Rename group"
-                    @click="openRenameGroup(group)"
-                  />
-                  <VListItem
-                    :prepend-icon="mdiTrashCanOutline"
-                    title="Delete group"
-                    @click="openDeleteGroup(group)"
-                  />
-                </VList>
-              </VMenu>
-            </div>
           </div>
 
           <VDataTableServer
@@ -983,6 +1054,53 @@ onBeforeUnmount(() => {
     />
 
     <!-- Delete segment dialog -->
+    <VDialog v-model="manageGroupsDialog" max-width="480" opacity="0.9">
+      <VCard>
+        <VCardTitle class="d-flex align-center">
+          <span>Groups</span>
+          <VSpacer />
+          <VBtn
+            :icon="mdiClose"
+            variant="text"
+            size="small"
+            aria-label="Close dialog"
+            @click="manageGroupsDialog = false"
+          />
+        </VCardTitle>
+        <VCardText class="pt-0">
+          <p class="text-body-2 text-medium-emphasis mb-3">
+            Groups come from the Groups column of your imports. Filter by a
+            group under Filters.
+          </p>
+          <VList density="compact">
+            <VListItem
+              v-for="group in contactsStore.groups"
+              :key="group.name"
+              :title="group.name"
+              :subtitle="`${group.count.toLocaleString()} contacts`"
+            >
+              <template #append>
+                <VBtn
+                  :icon="mdiPencilOutline"
+                  variant="text"
+                  size="small"
+                  :aria-label="`Rename group ${group.name}`"
+                  @click="openRenameGroup(group)"
+                />
+                <VBtn
+                  :icon="mdiTrashCanOutline"
+                  variant="text"
+                  size="small"
+                  :aria-label="`Delete group ${group.name}`"
+                  @click="openDeleteGroup(group)"
+                />
+              </template>
+            </VListItem>
+          </VList>
+        </VCardText>
+      </VCard>
+    </VDialog>
+
     <VDialog v-model="segmentDeleteDialog" max-width="480" opacity="0.9">
       <VCard>
         <VCardTitle class="d-flex align-center">
@@ -1250,9 +1368,63 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.sg-filter {
-  flex: 1 1 160px;
-  max-width: 240px;
+.sg-search {
+  flex: 1 1 280px;
+  min-width: 220px;
+}
+
+.sg-toolbar-btn {
+  height: 40px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.sg-toolbar-label {
+  max-width: 200px;
+}
+
+.sg-stage-tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--sg-ink) 5%, transparent);
+  scrollbar-width: none;
+}
+
+.sg-stage-tab {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  color: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0.75;
+  transition:
+    background 0.15s ease,
+    opacity 0.15s ease;
+}
+
+.sg-stage-tab:hover {
+  opacity: 1;
+}
+
+.sg-stage-tab-on {
+  background: rgb(var(--v-theme-surface));
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--sg-ink) 18%, transparent);
+  opacity: 1;
+}
+
+.sg-stage-count {
+  font-size: 12px;
+  font-weight: 700;
+  opacity: 0.6;
 }
 
 .sg-group-count {
