@@ -178,8 +178,7 @@
   box-shadow: var(--sg-shadow-sm);
 }
 
-.v-theme--saubhagya,
-.v-theme--saubhagya-dark
+:is(.v-theme--saubhagya, .v-theme--saubhagya-dark)
   .sg-thread-item.v-list-item--active
   > .v-list-item__overlay {
   opacity: 0 !important;
