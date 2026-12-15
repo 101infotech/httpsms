@@ -137,6 +137,106 @@ func (service *ContactService) CreateMany(ctx context.Context, userID entities.U
 	return nil
 }
 
+// ContactImport is the result of matching imported records against existing
+// contacts by phone number: Create holds new contacts, Update holds existing
+// contacts that already have the imported values merged in.
+type ContactImport struct {
+	Create []*entities.Contact
+	Update []*entities.Contact
+}
+
+// PrepareImport matches imported records to existing contacts by any shared
+// phone number, merging duplicates inside the import too. Nothing is saved
+// until CommitImport, so callers can check entitlements for len(Create) first.
+func (service *ContactService) PrepareImport(ctx context.Context, userID entities.UserID, imported []*entities.Contact) (*ContactImport, error) {
+	ctx, span := service.tracer.Start(ctx)
+	defer span.End()
+
+	phoneNumbers := make([]string, 0, len(imported))
+	for _, contact := range imported {
+		phoneNumbers = append(phoneNumbers, contact.PhoneNumbers...)
+	}
+
+	byPhone := make(map[string]*entities.Contact, len(phoneNumbers))
+	isExisting := make(map[*entities.Contact]bool)
+	if len(phoneNumbers) > 0 {
+		existing, err := service.repository.FetchByPhoneNumbers(ctx, userID, phoneNumbers)
+		if err != nil {
+			return nil, service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot fetch existing contacts for import for user [%s]", userID))
+		}
+		// FetchByPhoneNumbers orders by updated_at ascending, so the most
+		// recently updated contact wins when two share a number.
+		for index := range *existing {
+			contact := &(*existing)[index]
+			isExisting[contact] = true
+			for _, number := range contact.PhoneNumbers {
+				byPhone[number] = contact
+			}
+		}
+	}
+
+	result := &ContactImport{}
+	queued := make(map[*entities.Contact]bool)
+	for _, contact := range imported {
+		var target *entities.Contact
+		for _, number := range contact.PhoneNumbers {
+			if match, found := byPhone[number]; found {
+				target = match
+				break
+			}
+		}
+		if target == nil {
+			target = contact
+			result.Create = append(result.Create, contact)
+			queued[contact] = true
+		} else {
+			target.MergeImport(contact)
+			if isExisting[target] && !queued[target] {
+				result.Update = append(result.Update, target)
+				queued[target] = true
+			}
+		}
+		for _, number := range target.PhoneNumbers {
+			byPhone[number] = target
+		}
+	}
+
+	return result, nil
+}
+
+// CommitImport saves a prepared import.
+func (service *ContactService) CommitImport(ctx context.Context, userID entities.UserID, result *ContactImport) error {
+	ctx, span := service.tracer.Start(ctx)
+	defer span.End()
+
+	if err := service.CreateMany(ctx, userID, result.Create); err != nil {
+		return service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot create [%d] imported contacts for user [%s]", len(result.Create), userID))
+	}
+
+	if err := service.repository.UpdateMany(ctx, result.Update); err != nil {
+		return service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot update [%d] imported contacts for user [%s]", len(result.Update), userID))
+	}
+
+	phoneNumbers := make([]string, 0)
+	for _, contact := range result.Update {
+		phoneNumbers = append(phoneNumbers, contact.PhoneNumbers...)
+	}
+	service.invalidate(userID, phoneNumbers)
+	return nil
+}
+
+// Facets returns the values contacts can be filtered by, with counts.
+func (service *ContactService) Facets(ctx context.Context, userID entities.UserID) (*entities.ContactFacets, error) {
+	ctx, span := service.tracer.Start(ctx)
+	defer span.End()
+
+	facets, err := service.repository.Facets(ctx, userID)
+	if err != nil {
+		return nil, service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot load contact facets for user [%s]", userID))
+	}
+	return facets, nil
+}
+
 // Get returns a single contact scoped to the user.
 func (service *ContactService) Get(ctx context.Context, userID entities.UserID, contactID uuid.UUID) (*entities.Contact, error) {
 	ctx, span := service.tracer.Start(ctx)

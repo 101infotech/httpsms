@@ -34,3 +34,21 @@ type ContactGroupsResponse struct {
 	response
 	Data []entities.ContactGroup `json:"data"`
 }
+
+// ContactFacetsResponse is the payload containing entities.ContactFacets.
+type ContactFacetsResponse struct {
+	response
+	Data entities.ContactFacets `json:"data"`
+}
+
+// SegmentResponse is the payload containing an entities.Segment.
+type SegmentResponse struct {
+	response
+	Data entities.Segment `json:"data"`
+}
+
+// SegmentsResponse is the payload containing []entities.Segment.
+type SegmentsResponse struct {
+	response
+	Data []entities.Segment `json:"data"`
+}

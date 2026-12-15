@@ -73,6 +73,70 @@ func (repository *mongoContactRepository) Update(ctx context.Context, contact *e
 	return nil
 }
 
+func (repository *mongoContactRepository) UpdateMany(ctx context.Context, contacts []*entities.Contact) error {
+	for _, contact := range contacts {
+		if err := repository.Update(ctx, contact); err != nil {
+			return stacktrace.Propagatef(err, "cannot update [%d] contacts", len(contacts))
+		}
+	}
+	return nil
+}
+
+func (repository *mongoContactRepository) Facets(ctx context.Context, userID entities.UserID) (*entities.ContactFacets, error) {
+	ctx, span := repository.tracer.Start(ctx)
+	defer span.End()
+
+	ctx, cancel := context.WithTimeout(ctx, dbOperationDuration)
+	defer cancel()
+
+	match := bson.D{{Key: "$match", Value: bson.D{{Key: "user_id", Value: string(userID)}}}}
+	count := func(field string, unwind bool) ([]entities.ContactFacet, error) {
+		pipeline := mongo.Pipeline{match}
+		if unwind {
+			pipeline = append(pipeline, bson.D{{Key: "$unwind", Value: "$" + field}})
+		}
+		pipeline = append(pipeline,
+			bson.D{{Key: "$group", Value: bson.D{
+				{Key: "_id", Value: bson.D{{Key: "$ifNull", Value: bson.A{"$" + field, ""}}}},
+				{Key: "count", Value: bson.D{{Key: "$sum", Value: 1}}},
+			}}},
+			bson.D{{Key: "$sort", Value: bson.D{{Key: "count", Value: -1}, {Key: "_id", Value: 1}}}},
+			bson.D{{Key: "$project", Value: bson.D{{Key: "_id", Value: 0}, {Key: "value", Value: "$_id"}, {Key: "count", Value: 1}}}},
+		)
+		cursor, err := repository.collection.Aggregate(ctx, pipeline)
+		if err != nil {
+			return nil, err
+		}
+		defer cursor.Close(ctx)
+		result := make([]entities.ContactFacet, 0)
+		err = cursor.All(ctx, &result)
+		return result, err
+	}
+
+	facets := &entities.ContactFacets{}
+	var err error
+	if facets.Brands, err = count("brands", true); err != nil {
+		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot count contact brands for user [%s]", userID))
+	}
+	if facets.Interests, err = count("interests", true); err != nil {
+		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot count contact interests for user [%s]", userID))
+	}
+	if facets.Stages, err = count("stage", false); err != nil {
+		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot count contact stages for user [%s]", userID))
+	}
+	if facets.Areas, err = count("area", false); err != nil {
+		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot count contact areas for user [%s]", userID))
+	}
+	if facets.Total, err = repository.collection.CountDocuments(ctx, bson.D{{Key: "user_id", Value: string(userID)}}); err != nil {
+		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot count contacts for user [%s]", userID))
+	}
+	if facets.OptedOut, err = repository.collection.CountDocuments(ctx, mongoContactFilter(userID, IndexParams{Contact: entities.ContactFilter{Consent: entities.ContactConsentOptedOut}})); err != nil {
+		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot count opted out contacts for user [%s]", userID))
+	}
+
+	return facets, nil
+}
+
 func (repository *mongoContactRepository) Load(ctx context.Context, userID entities.UserID, contactID uuid.UUID) (*entities.Contact, error) {
 	ctx, span := repository.tracer.Start(ctx)
 	defer span.End()
@@ -103,7 +167,7 @@ func (repository *mongoContactRepository) Index(ctx context.Context, userID enti
 		SetSort(mongoContactSort(params)).
 		SetSkip(int64(params.Skip)).
 		SetLimit(int64(params.Limit))
-	cursor, err := repository.collection.Find(ctx, mongoContactFilter(userID, params.Query, params.Group), findOptions)
+	cursor, err := repository.collection.Find(ctx, mongoContactFilter(userID, params), findOptions)
 	if err != nil {
 		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot index contacts for user [%s] with params [%+#v]", userID, params))
 	}
@@ -124,7 +188,7 @@ func (repository *mongoContactRepository) Count(ctx context.Context, userID enti
 	ctx, cancel := context.WithTimeout(ctx, dbOperationDuration)
 	defer cancel()
 
-	count, err := repository.collection.CountDocuments(ctx, mongoContactFilter(userID, params.Query, params.Group))
+	count, err := repository.collection.CountDocuments(ctx, mongoContactFilter(userID, params))
 	if err != nil {
 		return 0, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot count contacts for user [%s] with query [%s]", userID, params.Query))
 	}
@@ -283,10 +347,15 @@ func (repository *mongoContactRepository) DeleteAllForUser(ctx context.Context, 
 	return nil
 }
 
-func mongoContactFilter(userID entities.UserID, query string, group string) bson.D {
+func mongoContactFilter(userID entities.UserID, params IndexParams) bson.D {
+	query, group := params.Query, params.Group
 	filter := bson.D{{Key: "user_id", Value: string(userID)}}
 	if group != "" {
 		filter = append(filter, bson.E{Key: "groups", Value: group})
+	}
+	filter = appendMongoContactFilter(filter, params.Contact)
+	if params.Segment != nil {
+		filter = append(filter, bson.E{Key: "$and", Value: bson.A{appendMongoContactFilter(bson.D{}, *params.Segment)}})
 	}
 	if query == "" {
 		return filter
@@ -299,6 +368,40 @@ func mongoContactFilter(userID entities.UserID, query string, group string) bson
 		bson.D{{Key: "emails", Value: expression}},
 		bson.D{{Key: "phone_numbers", Value: expression}},
 	}})
+}
+
+func appendMongoContactFilter(filter bson.D, contactFilter entities.ContactFilter) bson.D {
+	in := func(values []string) bson.D { return bson.D{{Key: "$in", Value: values}} }
+	if len(contactFilter.Brands) > 0 {
+		filter = append(filter, bson.E{Key: "brands", Value: in(contactFilter.Brands)})
+	}
+	if len(contactFilter.Interests) > 0 {
+		filter = append(filter, bson.E{Key: "interests", Value: in(contactFilter.Interests)})
+	}
+	if len(contactFilter.Groups) > 0 {
+		filter = append(filter, bson.E{Key: "groups", Value: in(contactFilter.Groups)})
+	}
+	if len(contactFilter.Stages) > 0 {
+		filter = append(filter, bson.E{Key: "stage", Value: in(contactFilter.Stages)})
+	}
+	if len(contactFilter.Areas) > 0 {
+		areas := bson.A{}
+		for _, area := range contactFilter.Areas {
+			if area == "unknown" {
+				areas = append(areas, "", nil)
+				continue
+			}
+			areas = append(areas, area)
+		}
+		filter = append(filter, bson.E{Key: "area", Value: bson.D{{Key: "$in", Value: areas}}})
+	}
+	switch contactFilter.Consent {
+	case entities.ContactConsentSubscribed:
+		filter = append(filter, bson.E{Key: "opted_out_at", Value: nil})
+	case entities.ContactConsentOptedOut:
+		filter = append(filter, bson.E{Key: "opted_out_at", Value: bson.D{{Key: "$ne", Value: nil}}})
+	}
+	return filter
 }
 
 func mongoContactSort(params IndexParams) bson.D {

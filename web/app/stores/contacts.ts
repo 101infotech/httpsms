@@ -1,7 +1,17 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import type { EntitiesContact, EntitiesContactGroup } from '~~/shared/types/api'
+import type {
+  EntitiesContact,
+  EntitiesContactFacets,
+  EntitiesContactFilter,
+  EntitiesContactGroup,
+  EntitiesSegment,
+} from '~~/shared/types/api'
 import { getApiErrorMessage } from '~/utils/api-error'
+import {
+  emptyContactFilters,
+  type ContactFilters,
+} from '~/utils/contact-audience'
 
 export interface ContactInput {
   name: string
@@ -9,6 +19,12 @@ export interface ContactInput {
   emails: string[]
   phone_numbers: string[]
   groups: string[]
+  brands?: string[]
+  interests?: string[]
+  stage?: string
+  area?: string
+  opted_out?: boolean
+  opt_out_reason?: string
   properties?: Record<string, string>
 }
 
@@ -19,6 +35,14 @@ export interface LoadContactsOptions {
   sortBy?: 'name' | 'updated_at'
   sortDescending?: boolean
   group?: string | null
+  filters?: ContactFilters
+  segment?: string | null
+}
+
+export interface SegmentInput {
+  name: string
+  description: string
+  filter: EntitiesContactFilter
 }
 
 export interface ContactMutationOptions {
@@ -33,6 +57,10 @@ export const useContactsStore = defineStore('contacts', () => {
   const contacts = ref<EntitiesContact[]>([])
   const groups = ref<EntitiesContactGroup[]>([])
   const group = ref<string | null>(null)
+  const filters = ref<ContactFilters>(emptyContactFilters())
+  const facets = ref<EntitiesContactFacets | null>(null)
+  const segments = ref<EntitiesSegment[]>([])
+  const segment = ref<string | null>(null)
   const total = ref(0)
   const loading = ref(false)
   const search = ref('')
@@ -47,6 +75,8 @@ export const useContactsStore = defineStore('contacts', () => {
   let currentSortBy: 'name' | 'updated_at' = 'updated_at'
   let currentSortDescending = true
   let currentGroup: string | null = null
+  let currentFilters: ContactFilters = emptyContactFilters()
+  let currentSegment: string | null = null
 
   function normalizeOptions(
     options: LoadContactsOptions | boolean,
@@ -67,6 +97,8 @@ export const useContactsStore = defineStore('contacts', () => {
       sortBy,
       sortDescending,
       group: selectedGroup,
+      filters: selectedFilters,
+      segment: selectedSegment,
     } = normalizeOptions(options)
 
     if (skip !== undefined) {
@@ -90,7 +122,29 @@ export const useContactsStore = defineStore('contacts', () => {
       group.value = nextGroup
     }
 
-    if (contacts.value.length > 0 && !force && !groupChanged) return
+    let filtersChanged = false
+    if (selectedFilters !== undefined) {
+      filtersChanged =
+        JSON.stringify(selectedFilters) !== JSON.stringify(currentFilters)
+      currentFilters = { ...selectedFilters }
+      filters.value = { ...selectedFilters }
+    }
+
+    let segmentChanged = false
+    if (selectedSegment !== undefined) {
+      segmentChanged = selectedSegment !== currentSegment
+      currentSegment = selectedSegment
+      segment.value = selectedSegment
+    }
+
+    if (
+      contacts.value.length > 0 &&
+      !force &&
+      !groupChanged &&
+      !filtersChanged &&
+      !segmentChanged
+    )
+      return
 
     const generation = ++loadContactsGeneration
     loading.value = true
@@ -107,6 +161,14 @@ export const useContactsStore = defineStore('contacts', () => {
       }
       if (currentGroup) {
         params.group = currentGroup
+      }
+      if (currentSegment) {
+        params.segment = currentSegment
+      }
+      for (const [key, value] of Object.entries(currentFilters)) {
+        if (value) {
+          params[key] = value
+        }
       }
       const response = await apiFetch<{
         data: EntitiesContact[]
@@ -164,6 +226,7 @@ export const useContactsStore = defineStore('contacts', () => {
       })
       if (refresh) {
         await loadContacts(true)
+        void loadFacets().catch(() => {})
       }
       return response.data
     } finally {
@@ -202,6 +265,7 @@ export const useContactsStore = defineStore('contacts', () => {
       })
       if (refresh) {
         await loadContacts(true)
+        void loadFacets().catch(() => {})
       }
       return response.data
     } finally {
@@ -219,6 +283,7 @@ export const useContactsStore = defineStore('contacts', () => {
       loadContactsGeneration++
       contacts.value = contacts.value.filter((contact) => contact.id !== id)
       total.value = Math.max(0, total.value - 1)
+      void loadFacets().catch(() => {})
       notificationsStore.addNotification({
         message: 'Contact deleted successfully',
         type: 'success',
@@ -236,15 +301,22 @@ export const useContactsStore = defineStore('contacts', () => {
 
   async function uploadCsv(file: File): Promise<void> {
     loading.value = true
+    let message = 'Contacts imported successfully'
     try {
       try {
         const formData = new FormData()
         formData.append('document', file)
 
-        await apiFetch('/v1/contacts/upload', {
-          method: 'POST',
-          body: formData,
-        })
+        const response = await apiFetch<{ message?: string }>(
+          '/v1/contacts/upload',
+          {
+            method: 'POST',
+            body: formData,
+          },
+        )
+        message = response?.message
+          ? response.message.charAt(0).toUpperCase() + response.message.slice(1)
+          : message
       } catch (error: unknown) {
         notificationsStore.addNotification({
           message: getApiErrorMessage(error, 'Error while importing contacts'),
@@ -253,11 +325,11 @@ export const useContactsStore = defineStore('contacts', () => {
         throw error
       }
 
-      notificationsStore.addNotification({
-        message: 'Contacts imported successfully',
-        type: 'success',
-      })
+      notificationsStore.addNotification({ message, type: 'success' })
       await loadContacts(true)
+      void loadFacets().catch(() => {})
+      void loadGroups().catch(() => {})
+      void loadSegments().catch(() => {})
     } finally {
       loading.value = false
     }
@@ -278,6 +350,96 @@ export const useContactsStore = defineStore('contacts', () => {
         type: 'error',
       })
       throw error
+    }
+  }
+
+  async function loadFacets(): Promise<void> {
+    try {
+      const response = await apiFetch<{ data: EntitiesContactFacets }>(
+        '/v1/contacts/facets',
+      )
+      facets.value = response.data ?? null
+    } catch (error: unknown) {
+      notificationsStore.addNotification({
+        message: getApiErrorMessage(
+          error,
+          'Error while loading contact filters',
+        ),
+        type: 'error',
+      })
+      throw error
+    }
+  }
+
+  async function loadSegments(): Promise<void> {
+    try {
+      const response = await apiFetch<{ data: EntitiesSegment[] }>(
+        '/v1/segments',
+      )
+      segments.value = response.data ?? []
+      if (
+        currentSegment &&
+        !segments.value.some((item) => item.id === currentSegment)
+      ) {
+        currentSegment = null
+        segment.value = null
+      }
+    } catch (error: unknown) {
+      notificationsStore.addNotification({
+        message: getApiErrorMessage(error, 'Error while loading segments'),
+        type: 'error',
+      })
+      throw error
+    }
+  }
+
+  async function previewSegment(
+    filter: EntitiesContactFilter,
+  ): Promise<EntitiesSegment> {
+    const response = await apiFetch<{ data: EntitiesSegment }>(
+      '/v1/segments/preview',
+      { method: 'POST', body: { filter } },
+    )
+    return response.data
+  }
+
+  async function saveSegment(
+    input: SegmentInput,
+    id?: string,
+  ): Promise<EntitiesSegment> {
+    const response = await apiFetch<{ data: EntitiesSegment }>(
+      id ? `/v1/segments/${id}` : '/v1/segments',
+      { method: id ? 'PUT' : 'POST', body: input },
+    )
+    notificationsStore.addNotification({
+      message: id ? 'Segment updated' : 'Segment saved',
+      type: 'success',
+    })
+    await loadSegments().catch(() => {})
+    if (id && id === currentSegment) {
+      await loadContacts(true)
+    }
+    return response.data
+  }
+
+  async function deleteSegment(id: string): Promise<void> {
+    try {
+      await apiFetch(`/v1/segments/${id}`, { method: 'DELETE' })
+    } catch (error: unknown) {
+      notificationsStore.addNotification({
+        message: getApiErrorMessage(error, 'Error while deleting segment'),
+        type: 'error',
+      })
+      throw error
+    }
+    notificationsStore.addNotification({
+      message: 'Segment deleted. Its contacts are kept.',
+      type: 'success',
+    })
+    const wasActive = id === currentSegment
+    await loadSegments().catch(() => {})
+    if (wasActive) {
+      await loadContacts({ force: true, segment: null })
     }
   }
 
@@ -342,23 +504,38 @@ export const useContactsStore = defineStore('contacts', () => {
     contacts.value = []
     groups.value = []
     group.value = null
+    filters.value = emptyContactFilters()
+    facets.value = null
+    segments.value = []
+    segment.value = null
     total.value = 0
     loading.value = false
     search.value = ''
     currentSkip = 0
     currentLimit = DEFAULT_LIMIT
     currentGroup = null
+    currentFilters = emptyContactFilters()
+    currentSegment = null
   }
 
   return {
     contacts,
     groups,
     group,
+    filters,
+    facets,
+    segments,
+    segment,
     total,
     loading,
     search,
     loadContacts,
     loadGroups,
+    loadFacets,
+    loadSegments,
+    previewSegment,
+    saveSegment,
+    deleteSegment,
     renameGroup,
     deleteGroup,
     saveContacts,

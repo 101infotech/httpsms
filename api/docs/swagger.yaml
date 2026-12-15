@@ -42,6 +42,9 @@ definitions:
     type: object
   entities.BulkMessage:
     properties:
+      cancelled_count:
+        example: 0
+        type: integer
       created_at:
         example: "2022-06-05T14:26:02.302718+03:00"
         type: string
@@ -54,6 +57,16 @@ definitions:
       failed_count:
         example: 5
         type: integer
+      last_batch_at:
+        description: LastBatchAt is when the last batch that has not gone out yet
+          is due.
+        example: "2022-06-05T14:27:02.302718+03:00"
+        type: string
+      next_batch_at:
+        description: NextBatchAt is when the next batch that has not gone out yet
+          is due, or null when all batches have gone out.
+        example: "2022-06-05T14:26:02.302718+03:00"
+        type: string
       pending_count:
         example: 30
         type: integer
@@ -70,6 +83,7 @@ definitions:
         example: 150
         type: integer
     required:
+    - cancelled_count
     - created_at
     - delivered_count
     - expired_count
@@ -82,6 +96,22 @@ definitions:
     type: object
   entities.Contact:
     properties:
+      area:
+        allOf:
+        - $ref: '#/definitions/entities.ContactArea'
+        description: Area is "valley", "outside" or empty when unknown.
+        example: valley
+      brands:
+        description: Brands are the businesses this contact is a lead or customer
+          of.
+        example:
+        - Saubhagya Construction
+        items:
+          type: string
+        type: array
+      business_name:
+        example: Everest Boys Hostel
+        type: string
       created_at:
         example: "2022-06-05T14:26:02.302718+03:00"
         type: string
@@ -101,8 +131,26 @@ definitions:
       id:
         example: 32343a19-da5e-4b1b-a767-3298a73703cb
         type: string
+      interests:
+        description: Interests are the services or products the contact asked about.
+        example:
+        - Naksa Pass
+        - 3D Design
+        items:
+          type: string
+        type: array
       name:
         example: Alice Smith
+        type: string
+      opt_out_reason:
+        description: OptOutReason says why the contact was opted out, e.g. "replied
+          STOP" or "wrong number".
+        example: replied STOP
+        type: string
+      opted_out_at:
+        description: OptedOutAt is set when the contact must not receive marketing
+          SMS.
+        example: "2022-06-05T14:26:02.302718+03:00"
         type: string
       phone_numbers:
         example:
@@ -115,6 +163,11 @@ definitions:
         additionalProperties:
           type: string
         type: object
+      stage:
+        allOf:
+        - $ref: '#/definitions/entities.ContactStage'
+        description: Stage is where the contact is in the sales pipeline, see ContactStages.
+        example: new
       updated_at:
         example: "2022-06-05T14:26:02.302718+03:00"
         type: string
@@ -122,15 +175,121 @@ definitions:
         example: WB7DRDWrJZRGbYrv2CKGkqbzvqdC
         type: string
     required:
+    - area
+    - brands
+    - business_name
     - created_at
     - emails
     - groups
     - id
+    - interests
     - name
+    - opt_out_reason
     - phone_numbers
     - properties
+    - stage
     - updated_at
     - user_id
+    type: object
+  entities.ContactArea:
+    enum:
+    - ""
+    - valley
+    - outside
+    type: string
+    x-enum-varnames:
+    - ContactAreaUnknown
+    - ContactAreaValley
+    - ContactAreaOutside
+  entities.ContactFacet:
+    properties:
+      count:
+        example: 42
+        type: integer
+      value:
+        example: Saubhagya Construction
+        type: string
+    required:
+    - count
+    - value
+    type: object
+  entities.ContactFacets:
+    properties:
+      areas:
+        items:
+          $ref: '#/definitions/entities.ContactFacet'
+        type: array
+      brands:
+        items:
+          $ref: '#/definitions/entities.ContactFacet'
+        type: array
+      interests:
+        items:
+          $ref: '#/definitions/entities.ContactFacet'
+        type: array
+      opted_out:
+        example: 267
+        type: integer
+      stages:
+        items:
+          $ref: '#/definitions/entities.ContactFacet'
+        type: array
+      total:
+        example: 11831
+        type: integer
+    required:
+    - areas
+    - brands
+    - interests
+    - opted_out
+    - stages
+    - total
+    type: object
+  entities.ContactFilter:
+    properties:
+      areas:
+        description: Areas holds "valley", "outside" and/or "unknown".
+        example:
+        - valley
+        items:
+          type: string
+        type: array
+      brands:
+        example:
+        - Saubhagya Construction
+        items:
+          type: string
+        type: array
+      consent:
+        description: Consent is "subscribed", "opted_out" or empty for both.
+        example: subscribed
+        type: string
+      groups:
+        example:
+        - Griha Pravesh event
+        items:
+          type: string
+        type: array
+      interests:
+        example:
+        - Naksa Pass
+        items:
+          type: string
+        type: array
+      stages:
+        example:
+        - new
+        - contacted
+        items:
+          type: string
+        type: array
+    required:
+    - areas
+    - brands
+    - consent
+    - groups
+    - interests
+    - stages
     type: object
   entities.ContactGroup:
     properties:
@@ -144,6 +303,24 @@ definitions:
     - count
     - name
     type: object
+  entities.ContactStage:
+    enum:
+    - new
+    - contacted
+    - booked
+    - customer
+    - not_interested
+    - stopped
+    - lost
+    type: string
+    x-enum-varnames:
+    - ContactStageNew
+    - ContactStageContacted
+    - ContactStageBooked
+    - ContactStageCustomer
+    - ContactStageNotInterested
+    - ContactStageStopped
+    - ContactStageLost
   entities.Discord:
     properties:
       created_at:
@@ -213,6 +390,11 @@ definitions:
         items:
           type: string
         type: array
+      batch_released_at:
+        description: BatchReleasedAt is when the batch worker released this bulk message
+          to the phone queue.
+        example: "2022-06-05T14:26:09.527976+03:00"
+        type: string
       contact:
         example: "+18005550100"
         type: string
@@ -223,6 +405,11 @@ definitions:
         example: "2022-06-05T14:26:02.302718+03:00"
         type: string
       delivered_at:
+        example: "2022-06-05T14:26:09.527976+03:00"
+        type: string
+      dispatch_at:
+        description: DispatchAt is when a bulk message's batch is due to be released
+          to the phone queue. It is kept after release.
         example: "2022-06-05T14:26:09.527976+03:00"
         type: string
       encrypted:
@@ -553,6 +740,48 @@ definitions:
     x-enum-varnames:
     - SIM1
     - SIM2
+  entities.Segment:
+    properties:
+      count:
+        description: Count is the number of contacts in the segment right now.
+        example: 1240
+        type: integer
+      created_at:
+        example: "2022-06-05T14:26:02.302718+03:00"
+        type: string
+      description:
+        example: New and contacted leads in the valley who asked about Naksa Pass
+        type: string
+      filter:
+        $ref: '#/definitions/entities.ContactFilter'
+      id:
+        example: 32343a19-da5e-4b1b-a767-3298a73703cb
+        type: string
+      name:
+        example: Construction · Naksa Pass · Valley
+        type: string
+      sendable_count:
+        description: SendableCount is the number of those contacts who have not opted
+          out of SMS.
+        example: 1212
+        type: integer
+      updated_at:
+        example: "2022-06-05T14:26:02.302718+03:00"
+        type: string
+      user_id:
+        example: WB7DRDWrJZRGbYrv2CKGkqbzvqdC
+        type: string
+    required:
+    - count
+    - created_at
+    - description
+    - filter
+    - id
+    - name
+    - sendable_count
+    - updated_at
+    - user_id
+    type: object
   entities.SubscriptionName:
     enum:
     - free
@@ -706,6 +935,18 @@ definitions:
     type: object
   requests.ContactItem:
     properties:
+      area:
+        example: valley
+        type: string
+      brands:
+        example:
+        - Saubhagya Construction
+        items:
+          type: string
+        type: array
+      business_name:
+        example: Everest Boys Hostel
+        type: string
       emails:
         items:
           type: string
@@ -717,9 +958,22 @@ definitions:
         items:
           type: string
         type: array
+      interests:
+        example:
+        - Naksa Pass
+        - 3D Design
+        items:
+          type: string
+        type: array
       name:
         example: Alice Smith
         type: string
+      opt_out_reason:
+        example: replied STOP
+        type: string
+      opted_out:
+        example: false
+        type: boolean
       phone_numbers:
         items:
           type: string
@@ -728,6 +982,9 @@ definitions:
         additionalProperties:
           type: string
         type: object
+      stage:
+        example: new
+        type: string
     required:
     - name
     - phone_numbers
@@ -743,6 +1000,18 @@ definitions:
     type: object
   requests.ContactUpdateRequest:
     properties:
+      area:
+        example: valley
+        type: string
+      brands:
+        example:
+        - Saubhagya Construction
+        items:
+          type: string
+        type: array
+      business_name:
+        example: Everest Boys Hostel
+        type: string
       emails:
         items:
           type: string
@@ -754,9 +1023,24 @@ definitions:
         items:
           type: string
         type: array
+      interests:
+        example:
+        - Naksa Pass
+        - 3D Design
+        items:
+          type: string
+        type: array
       name:
         example: Alice Smith
         type: string
+      opt_out_reason:
+        example: replied STOP
+        type: string
+      opted_out:
+        description: OptedOut opts the contact out of (true) or back into (false)
+          marketing SMS; omit to keep it unchanged.
+        example: false
+        type: boolean
       phone_numbers:
         items:
           type: string
@@ -765,7 +1049,11 @@ definitions:
         additionalProperties:
           type: string
         type: object
+      stage:
+        example: new
+        type: string
     required:
+    - business_name
     - name
     - phone_numbers
     type: object
@@ -849,6 +1137,12 @@ definitions:
         description: RequestID is an optional parameter used to track a request from
           the client's perspective
         example: 153554b5-ae44-44a0-8f4f-7bbac5657ad4
+        type: string
+      send_at:
+        description: |-
+          SendAt schedules the first batch. When it is empty or in the past the messages start sending right away.
+          Batches of 15 then follow at the phone's send rate.
+        example: "2026-12-19T09:00:00+05:45"
         type: string
       to:
         example:
@@ -1122,6 +1416,27 @@ definitions:
     - sim
     - unarchive_thread
     type: object
+  requests.SegmentPreview:
+    properties:
+      filter:
+        $ref: '#/definitions/entities.ContactFilter'
+    required:
+    - filter
+    type: object
+  requests.SegmentStore:
+    properties:
+      description:
+        example: New and contacted leads in the valley who asked about Naksa Pass
+        type: string
+      filter:
+        $ref: '#/definitions/entities.ContactFilter'
+      name:
+        example: Construction · Naksa Pass · Valley
+        type: string
+    required:
+    - filter
+    - name
+    type: object
   requests.UserNotificationUpdate:
     properties:
       heartbeat_enabled:
@@ -1292,6 +1607,21 @@ definitions:
         items:
           $ref: '#/definitions/entities.BulkMessage'
         type: array
+      message:
+        example: Request handled successfully
+        type: string
+      status:
+        example: success
+        type: string
+    required:
+    - data
+    - message
+    - status
+    type: object
+  responses.ContactFacetsResponse:
+    properties:
+      data:
+        $ref: '#/definitions/entities.ContactFacets'
       message:
         example: Request handled successfully
         type: string
@@ -1664,6 +1994,38 @@ definitions:
     - message
     - status
     type: object
+  responses.SegmentResponse:
+    properties:
+      data:
+        $ref: '#/definitions/entities.Segment'
+      message:
+        example: Request handled successfully
+        type: string
+      status:
+        example: success
+        type: string
+    required:
+    - data
+    - message
+    - status
+    type: object
+  responses.SegmentsResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/entities.Segment'
+        type: array
+      message:
+        example: Request handled successfully
+        type: string
+      status:
+        example: success
+        type: string
+    required:
+    - data
+    - message
+    - status
+    type: object
   responses.Unauthorized:
     properties:
       data:
@@ -1962,6 +2324,45 @@ paths:
       summary: Get a bulk message campaign
       tags:
       - BulkSMS
+  /bulk-messages/{requestID}/cancel:
+    post:
+      description: Cancels the messages of one bulk message campaign that are still
+        waiting for their batch, for example a scheduled campaign. Messages already
+        sent to the phone are not affected.
+      parameters:
+      - description: the request ID of the bulk message campaign
+        in: path
+        name: requestID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/responses.BulkMessageResendResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/responses.Unauthorized'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/responses.NotFound'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/responses.UnprocessableEntity'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/responses.InternalServerError'
+      security:
+      - ApiKeyAuth: []
+      summary: Cancel unsent bulk messages
+      tags:
+      - BulkSMS
   /bulk-messages/{requestID}/messages:
     get:
       consumes:
@@ -2092,6 +2493,45 @@ paths:
       - description: filter contacts belonging to the exact group
         in: query
         name: group
+        type: string
+      - description: filter contacts with this brand
+        in: query
+        name: brand
+        type: string
+      - description: filter contacts with this interest
+        in: query
+        name: interest
+        type: string
+      - description: filter contacts in this stage
+        enum:
+        - new
+        - contacted
+        - booked
+        - customer
+        - not_interested
+        - stopped
+        - lost
+        in: query
+        name: stage
+        type: string
+      - description: filter contacts in this area
+        enum:
+        - valley
+        - outside
+        - unknown
+        in: query
+        name: area
+        type: string
+      - description: filter by marketing SMS consent
+        enum:
+        - subscribed
+        - opted_out
+        in: query
+        name: consent
+        type: string
+      - description: only contacts in this saved segment (ID)
+        in: query
+        name: segment
         type: string
       - description: field to sort contacts by
         enum:
@@ -2271,6 +2711,30 @@ paths:
       security:
       - ApiKeyAuth: []
       summary: Update a contact
+      tags:
+      - Contacts
+  /contacts/facets:
+    get:
+      description: Returns the brands, interests, stages and areas of the user's contacts
+        with the number of contacts for each, plus the total and opted-out counts.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/responses.ContactFacetsResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/responses.Unauthorized'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/responses.InternalServerError'
+      security:
+      - ApiKeyAuth: []
+      summary: Contact filter values
       tags:
       - Contacts
   /contacts/groups:
@@ -3914,6 +4378,221 @@ paths:
       summary: Get phones of the calling phone API key
       tags:
       - Phones
+  /segments:
+    get:
+      description: Returns the user's saved contact segments with the number of contacts
+        in each right now.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/responses.SegmentsResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/responses.Unauthorized'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/responses.InternalServerError'
+      security:
+      - ApiKeyAuth: []
+      summary: List segments
+      tags:
+      - Segments
+    post:
+      consumes:
+      - application/json
+      description: Saves a named contact filter. Its contacts are worked out each
+        time it is used, so new contacts join automatically.
+      parameters:
+      - description: Segment to create
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/requests.SegmentStore'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/responses.SegmentResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/responses.Unauthorized'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/responses.UnprocessableEntity'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/responses.InternalServerError'
+      security:
+      - ApiKeyAuth: []
+      summary: Create a segment
+      tags:
+      - Segments
+  /segments/{segmentID}:
+    delete:
+      description: Deletes a saved segment. The contacts in it are kept.
+      parameters:
+      - description: ID of the segment
+        in: path
+        name: segmentID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: No Content
+          schema:
+            $ref: '#/definitions/responses.NoContent'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/responses.Unauthorized'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/responses.NotFound'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/responses.UnprocessableEntity'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/responses.InternalServerError'
+      security:
+      - ApiKeyAuth: []
+      summary: Delete a segment
+      tags:
+      - Segments
+    get:
+      description: Returns a saved contact segment with the number of contacts in
+        it right now.
+      parameters:
+      - description: ID of the segment
+        in: path
+        name: segmentID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/responses.SegmentResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/responses.Unauthorized'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/responses.NotFound'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/responses.UnprocessableEntity'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/responses.InternalServerError'
+      security:
+      - ApiKeyAuth: []
+      summary: Get a segment
+      tags:
+      - Segments
+    put:
+      consumes:
+      - application/json
+      description: Changes a saved segment's name, description and filter.
+      parameters:
+      - description: ID of the segment
+        in: path
+        name: segmentID
+        required: true
+        type: string
+      - description: New segment values
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/requests.SegmentStore'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/responses.SegmentResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/responses.Unauthorized'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/responses.NotFound'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/responses.UnprocessableEntity'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/responses.InternalServerError'
+      security:
+      - ApiKeyAuth: []
+      summary: Update a segment
+      tags:
+      - Segments
+  /segments/preview:
+    post:
+      consumes:
+      - application/json
+      description: Counts the contacts that match a filter without saving it, so the
+        count can update while the filter is edited.
+      parameters:
+      - description: Filter to count
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/requests.SegmentPreview'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/responses.SegmentResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/responses.Unauthorized'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/responses.UnprocessableEntity'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/responses.InternalServerError'
+      security:
+      - ApiKeyAuth: []
+      summary: Preview a segment
+      tags:
+      - Segments
   /send-schedules:
     get:
       description: List all send schedules owned by the authenticated user.

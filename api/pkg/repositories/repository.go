@@ -3,6 +3,7 @@ package repositories
 import (
 	"time"
 
+	"github.com/NdoleStudio/httpsms/pkg/entities"
 	"github.com/NdoleStudio/stacktrace"
 )
 
@@ -14,6 +15,10 @@ type IndexParams struct {
 	Query          string `json:"query"`
 	Group          string `json:"group"`
 	Limit          int    `json:"take"`
+	// Contact holds the contact-only filters; other repositories ignore it.
+	Contact entities.ContactFilter `json:"contact"`
+	// Segment, when set, is a saved segment's filter applied together with Contact.
+	Segment *entities.ContactFilter `json:"segment"`
 }
 
 const (

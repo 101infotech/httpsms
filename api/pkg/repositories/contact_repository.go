@@ -15,6 +15,12 @@ type ContactRepository interface {
 	// Update an existing entities.Contact.
 	Update(ctx context.Context, contact *entities.Contact) error
 
+	// UpdateMany saves many existing contacts.
+	UpdateMany(ctx context.Context, contacts []*entities.Contact) error
+
+	// Facets returns the brand, interest, stage and area values with contact counts.
+	Facets(ctx context.Context, userID entities.UserID) (*entities.ContactFacets, error)
+
 	// Load a contact by ID for a user.
 	Load(ctx context.Context, userID entities.UserID, contactID uuid.UUID) (*entities.Contact, error)
 

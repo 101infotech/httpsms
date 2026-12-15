@@ -42,7 +42,7 @@ func (repository *gormContactRepository) Store(ctx context.Context, contacts []*
 		return nil
 	}
 
-	if err := repository.db.WithContext(ctx).Create(&contacts).Error; err != nil {
+	if err := repository.db.WithContext(ctx).CreateInBatches(&contacts, 500).Error; err != nil {
 		return repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot store [%d] contacts", len(contacts)))
 	}
 
@@ -58,6 +58,68 @@ func (repository *gormContactRepository) Update(ctx context.Context, contact *en
 	}
 
 	return nil
+}
+
+func (repository *gormContactRepository) UpdateMany(ctx context.Context, contacts []*entities.Contact) error {
+	ctx, span := repository.tracer.Start(ctx)
+	defer span.End()
+
+	if len(contacts) == 0 {
+		return nil
+	}
+
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, contact := range contacts {
+			if err := tx.Save(contact).Error; err != nil {
+				return stacktrace.Propagatef(err, "cannot update contact with ID [%s]", contact.ID)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot update [%d] contacts", len(contacts)))
+	}
+
+	return nil
+}
+
+func (repository *gormContactRepository) Facets(ctx context.Context, userID entities.UserID) (*entities.ContactFacets, error) {
+	ctx, span := repository.tracer.Start(ctx)
+	defer span.End()
+
+	facets := &entities.ContactFacets{}
+	db := repository.db.WithContext(ctx)
+	for column, target := range map[string]*[]entities.ContactFacet{"brands": &facets.Brands, "interests": &facets.Interests} {
+		*target = make([]entities.ContactFacet, 0)
+		if err := db.Table("contacts").
+			Select("label AS value, COUNT(*) AS count").
+			Joins(fmt.Sprintf("CROSS JOIN unnest(%s) AS label", column)).
+			Where("user_id = ?", userID).
+			Group("label").
+			Order("count DESC, label ASC").
+			Scan(target).Error; err != nil {
+			return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot count contact %s for user [%s]", column, userID))
+		}
+	}
+	for column, target := range map[string]*[]entities.ContactFacet{"stage": &facets.Stages, "area": &facets.Areas} {
+		*target = make([]entities.ContactFacet, 0)
+		if err := db.Table("contacts").
+			Select(fmt.Sprintf("%s AS value, COUNT(*) AS count", column)).
+			Where("user_id = ?", userID).
+			Group(column).
+			Order("count DESC").
+			Scan(target).Error; err != nil {
+			return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot count contact %s for user [%s]", column, userID))
+		}
+	}
+	if err := db.Model(&entities.Contact{}).Where("user_id = ?", userID).Count(&facets.Total).Error; err != nil {
+		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot count contacts for user [%s]", userID))
+	}
+	if err := db.Model(&entities.Contact{}).Where("user_id = ?", userID).Where("opted_out_at IS NOT NULL").Count(&facets.OptedOut).Error; err != nil {
+		return nil, repository.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot count opted out contacts for user [%s]", userID))
+	}
+
+	return facets, nil
 }
 
 func (repository *gormContactRepository) Load(ctx context.Context, userID entities.UserID, contactID uuid.UUID) (*entities.Contact, error) {
@@ -98,6 +160,10 @@ func (repository *gormContactRepository) scopedContactQuery(ctx context.Context,
 	}
 	if len(params.Group) > 0 {
 		scoped = scoped.Where("? = ANY(groups)", params.Group)
+	}
+	scoped = applyGormContactFilter(scoped, params.Contact)
+	if params.Segment != nil {
+		scoped = applyGormContactFilter(scoped, *params.Segment)
 	}
 	return scoped
 }
@@ -146,6 +212,40 @@ func (repository *gormContactRepository) Count(ctx context.Context, userID entit
 	}
 
 	return count, nil
+}
+
+// applyGormContactFilter narrows a contacts query: each list matches any of
+// its values, and the lists are combined with AND.
+func applyGormContactFilter(scoped *gorm.DB, filter entities.ContactFilter) *gorm.DB {
+	if len(filter.Brands) > 0 {
+		scoped = scoped.Where("brands && ?", pq.Array(filter.Brands))
+	}
+	if len(filter.Interests) > 0 {
+		scoped = scoped.Where("interests && ?", pq.Array(filter.Interests))
+	}
+	if len(filter.Groups) > 0 {
+		scoped = scoped.Where("groups && ?", pq.Array(filter.Groups))
+	}
+	if len(filter.Stages) > 0 {
+		scoped = scoped.Where("stage IN ?", filter.Stages)
+	}
+	if len(filter.Areas) > 0 {
+		areas := make([]string, 0, len(filter.Areas))
+		for _, area := range filter.Areas {
+			if area == "unknown" {
+				area = ""
+			}
+			areas = append(areas, area)
+		}
+		scoped = scoped.Where("area IN ?", areas)
+	}
+	switch filter.Consent {
+	case entities.ContactConsentSubscribed:
+		scoped = scoped.Where("opted_out_at IS NULL")
+	case entities.ContactConsentOptedOut:
+		scoped = scoped.Where("opted_out_at IS NOT NULL")
+	}
+	return scoped
 }
 
 func (repository *gormContactRepository) Groups(ctx context.Context, userID entities.UserID) ([]entities.ContactGroup, error) {

@@ -759,3 +759,16 @@ func TestContactService_DeleteGroup_RepositoryErrorIsWrapped(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "delete group boom")
 }
+
+func (r *fakeContactRepo) UpdateMany(ctx context.Context, contacts []*entities.Contact) error {
+	for _, contact := range contacts {
+		if err := r.Update(ctx, contact); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *fakeContactRepo) Facets(context.Context, entities.UserID) (*entities.ContactFacets, error) {
+	return &entities.ContactFacets{}, nil
+}

@@ -77,9 +77,32 @@ export interface EntitiesBulkMessage {
   total: number;
 }
 
+export type EntitiesContactStage =
+  | "new"
+  | "contacted"
+  | "booked"
+  | "customer"
+  | "not_interested"
+  | "stopped"
+  | "lost";
+
+export type EntitiesContactArea = "" | "valley" | "outside";
+
 export interface EntitiesContact {
+  /** Area is "valley", "outside" or empty when unknown. */
+  area: EntitiesContactArea;
+  /** Brands are the businesses this contact is a lead or customer of. */
+  brands: string[];
   /** @example "2022-06-05T14:26:02.302718+03:00" */
   created_at: string;
+  /** Interests are the services or products the contact asked about. */
+  interests: string[];
+  /** OptedOutAt is set when the contact must not receive marketing SMS. */
+  opted_out_at?: string | null;
+  /** @example "replied STOP" */
+  opt_out_reason: string;
+  /** Stage is where the contact is in the sales pipeline. */
+  stage: EntitiesContactStage;
   /** @example ["alice@example.com"] */
   emails: string[];
   /** @example ["Students","Staff"] */
@@ -104,6 +127,49 @@ export interface EntitiesContactGroup {
   count: number;
   /** @example "Students" */
   name: string;
+}
+
+export interface EntitiesContactFacet {
+  /** @example 42 */
+  count: number;
+  /** @example "Saubhagya Construction" */
+  value: string;
+}
+
+export interface EntitiesContactFacets {
+  areas: EntitiesContactFacet[];
+  brands: EntitiesContactFacet[];
+  interests: EntitiesContactFacet[];
+  /** @example 267 */
+  opted_out: number;
+  stages: EntitiesContactFacet[];
+  /** @example 11831 */
+  total: number;
+}
+
+export interface EntitiesContactFilter {
+  /** Areas holds "valley", "outside" and/or "unknown". */
+  areas: string[];
+  brands: string[];
+  /** Consent is "subscribed", "opted_out" or empty for both. */
+  consent: string;
+  groups: string[];
+  interests: string[];
+  stages: string[];
+}
+
+export interface EntitiesSegment {
+  /** Count is the number of contacts in the segment right now. */
+  count: number;
+  created_at: string;
+  description: string;
+  filter: EntitiesContactFilter;
+  id: string;
+  name: string;
+  /** SendableCount is the number of those contacts who have not opted out of SMS. */
+  sendable_count: number;
+  updated_at: string;
+  user_id: string;
 }
 
 export interface EntitiesDiscord {
@@ -382,6 +448,13 @@ export interface RequestsContactGroupRename {
 }
 
 export interface RequestsContactItem {
+  area?: string;
+  brands?: string[];
+  interests?: string[];
+  /** Opt the contact out of (true) or back into (false) marketing SMS; omit to keep it unchanged. */
+  opted_out?: boolean;
+  opt_out_reason?: string;
+  stage?: string;
   /** @example "Everest Boys Hostel" */
   business_name?: string;
   emails?: string[];
@@ -398,6 +471,13 @@ export interface RequestsContactStoreRequest {
 }
 
 export interface RequestsContactUpdateRequest {
+  area?: string;
+  brands?: string[];
+  interests?: string[];
+  /** Opt the contact out of (true) or back into (false) marketing SMS; omit to keep it unchanged. */
+  opted_out?: boolean;
+  opt_out_reason?: string;
+  stage?: string;
   /** @example "Everest Boys Hostel" */
   business_name?: string;
   emails?: string[];
@@ -731,6 +811,14 @@ export interface ResponsesContactsCreatedResponse {
 
 export interface ResponsesContactGroupResponse {
   data: EntitiesContactGroup;
+  /** @example "Request handled successfully" */
+  message: string;
+  /** @example "success" */
+  status: string;
+}
+
+export interface ResponsesContactFacetsResponse {
+  data: EntitiesContactFacets;
   /** @example "Request handled successfully" */
   message: string;
   /** @example "success" */

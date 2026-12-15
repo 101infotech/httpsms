@@ -328,6 +328,64 @@ const docTemplate = `{
                 }
             }
         },
+        "/bulk-messages/{requestID}/cancel": {
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Cancels the messages of one bulk message campaign that are still waiting for their batch, for example a scheduled campaign. Messages already sent to the phone are not affected.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "BulkSMS"
+                ],
+                "summary": "Cancel unsent bulk messages",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "the request ID of the bulk message campaign",
+                        "name": "requestID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/responses.BulkMessageResendResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/responses.NotFound"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/responses.UnprocessableEntity"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            }
+        },
         "/bulk-messages/{requestID}/messages": {
             "get": {
                 "security": [
@@ -529,6 +587,60 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
+                        "type": "string",
+                        "description": "filter contacts with this brand",
+                        "name": "brand",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "filter contacts with this interest",
+                        "name": "interest",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "new",
+                            "contacted",
+                            "booked",
+                            "customer",
+                            "not_interested",
+                            "stopped",
+                            "lost"
+                        ],
+                        "type": "string",
+                        "description": "filter contacts in this stage",
+                        "name": "stage",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "valley",
+                            "outside",
+                            "unknown"
+                        ],
+                        "type": "string",
+                        "description": "filter contacts in this area",
+                        "name": "area",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "subscribed",
+                            "opted_out"
+                        ],
+                        "type": "string",
+                        "description": "filter by marketing SMS consent",
+                        "name": "consent",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "only contacts in this saved segment (ID)",
+                        "name": "segment",
+                        "in": "query"
+                    },
+                    {
                         "enum": [
                             "name",
                             "updated_at"
@@ -643,6 +755,43 @@ const docTemplate = `{
                         "description": "Unprocessable Entity",
                         "schema": {
                             "$ref": "#/definitions/responses.UnprocessableEntity"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            }
+        },
+        "/contacts/facets": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Returns the brands, interests, stages and areas of the user's contacts with the number of contacts for each, plus the total and opted-out counts.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Contacts"
+                ],
+                "summary": "Contact filter values",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/responses.ContactFacetsResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
                         }
                     },
                     "500": {
@@ -3281,6 +3430,337 @@ const docTemplate = `{
                 }
             }
         },
+        "/segments": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Returns the user's saved contact segments with the number of contacts in each right now.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Segments"
+                ],
+                "summary": "List segments",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/responses.SegmentsResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Saves a named contact filter. Its contacts are worked out each time it is used, so new contacts join automatically.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Segments"
+                ],
+                "summary": "Create a segment",
+                "parameters": [
+                    {
+                        "description": "Segment to create",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/requests.SegmentStore"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/responses.SegmentResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/responses.UnprocessableEntity"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            }
+        },
+        "/segments/preview": {
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Counts the contacts that match a filter without saving it, so the count can update while the filter is edited.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Segments"
+                ],
+                "summary": "Preview a segment",
+                "parameters": [
+                    {
+                        "description": "Filter to count",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/requests.SegmentPreview"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/responses.SegmentResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/responses.UnprocessableEntity"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            }
+        },
+        "/segments/{segmentID}": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Returns a saved contact segment with the number of contacts in it right now.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Segments"
+                ],
+                "summary": "Get a segment",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "ID of the segment",
+                        "name": "segmentID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/responses.SegmentResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/responses.NotFound"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/responses.UnprocessableEntity"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Changes a saved segment's name, description and filter.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Segments"
+                ],
+                "summary": "Update a segment",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "ID of the segment",
+                        "name": "segmentID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "New segment values",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/requests.SegmentStore"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/responses.SegmentResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/responses.NotFound"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/responses.UnprocessableEntity"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Deletes a saved segment. The contacts in it are kept.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Segments"
+                ],
+                "summary": "Delete a segment",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "ID of the segment",
+                        "name": "segmentID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content",
+                        "schema": {
+                            "$ref": "#/definitions/responses.NoContent"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/responses.NotFound"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/responses.UnprocessableEntity"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            }
+        },
         "/send-schedules": {
             "get": {
                 "security": [
@@ -4184,6 +4664,7 @@ const docTemplate = `{
         "entities.BulkMessage": {
             "type": "object",
             "required": [
+                "cancelled_count",
                 "created_at",
                 "delivered_count",
                 "expired_count",
@@ -4195,6 +4676,10 @@ const docTemplate = `{
                 "total"
             ],
             "properties": {
+                "cancelled_count": {
+                    "type": "integer",
+                    "example": 0
+                },
                 "created_at": {
                     "type": "string",
                     "example": "2022-06-05T14:26:02.302718+03:00"
@@ -4210,6 +4695,16 @@ const docTemplate = `{
                 "failed_count": {
                     "type": "integer",
                     "example": 5
+                },
+                "last_batch_at": {
+                    "description": "LastBatchAt is when the last batch that has not gone out yet is due.",
+                    "type": "string",
+                    "example": "2022-06-05T14:27:02.302718+03:00"
+                },
+                "next_batch_at": {
+                    "description": "NextBatchAt is when the next batch that has not gone out yet is due, or null when all batches have gone out.",
+                    "type": "string",
+                    "example": "2022-06-05T14:26:02.302718+03:00"
                 },
                 "pending_count": {
                     "type": "integer",
@@ -4236,17 +4731,46 @@ const docTemplate = `{
         "entities.Contact": {
             "type": "object",
             "required": [
+                "area",
+                "brands",
+                "business_name",
                 "created_at",
                 "emails",
                 "groups",
                 "id",
+                "interests",
                 "name",
+                "opt_out_reason",
                 "phone_numbers",
                 "properties",
+                "stage",
                 "updated_at",
                 "user_id"
             ],
             "properties": {
+                "area": {
+                    "description": "Area is \"valley\", \"outside\" or empty when unknown.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/entities.ContactArea"
+                        }
+                    ],
+                    "example": "valley"
+                },
+                "brands": {
+                    "description": "Brands are the businesses this contact is a lead or customer of.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "Saubhagya Construction"
+                    ]
+                },
+                "business_name": {
+                    "type": "string",
+                    "example": "Everest Boys Hostel"
+                },
                 "created_at": {
                     "type": "string",
                     "example": "2022-06-05T14:26:02.302718+03:00"
@@ -4274,9 +4798,30 @@ const docTemplate = `{
                     "type": "string",
                     "example": "32343a19-da5e-4b1b-a767-3298a73703cb"
                 },
+                "interests": {
+                    "description": "Interests are the services or products the contact asked about.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "Naksa Pass",
+                        "3D Design"
+                    ]
+                },
                 "name": {
                     "type": "string",
                     "example": "Alice Smith"
+                },
+                "opt_out_reason": {
+                    "description": "OptOutReason says why the contact was opted out, e.g. \"replied STOP\" or \"wrong number\".",
+                    "type": "string",
+                    "example": "replied STOP"
+                },
+                "opted_out_at": {
+                    "description": "OptedOutAt is set when the contact must not receive marketing SMS.",
+                    "type": "string",
+                    "example": "2022-06-05T14:26:02.302718+03:00"
                 },
                 "phone_numbers": {
                     "type": "array",
@@ -4294,6 +4839,15 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "stage": {
+                    "description": "Stage is where the contact is in the sales pipeline, see ContactStages.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/entities.ContactStage"
+                        }
+                    ],
+                    "example": "new"
+                },
                 "updated_at": {
                     "type": "string",
                     "example": "2022-06-05T14:26:02.302718+03:00"
@@ -4301,6 +4855,146 @@ const docTemplate = `{
                 "user_id": {
                     "type": "string",
                     "example": "WB7DRDWrJZRGbYrv2CKGkqbzvqdC"
+                }
+            }
+        },
+        "entities.ContactArea": {
+            "type": "string",
+            "enum": [
+                "",
+                "valley",
+                "outside"
+            ],
+            "x-enum-varnames": [
+                "ContactAreaUnknown",
+                "ContactAreaValley",
+                "ContactAreaOutside"
+            ]
+        },
+        "entities.ContactFacet": {
+            "type": "object",
+            "required": [
+                "count",
+                "value"
+            ],
+            "properties": {
+                "count": {
+                    "type": "integer",
+                    "example": 42
+                },
+                "value": {
+                    "type": "string",
+                    "example": "Saubhagya Construction"
+                }
+            }
+        },
+        "entities.ContactFacets": {
+            "type": "object",
+            "required": [
+                "areas",
+                "brands",
+                "interests",
+                "opted_out",
+                "stages",
+                "total"
+            ],
+            "properties": {
+                "areas": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/entities.ContactFacet"
+                    }
+                },
+                "brands": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/entities.ContactFacet"
+                    }
+                },
+                "interests": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/entities.ContactFacet"
+                    }
+                },
+                "opted_out": {
+                    "type": "integer",
+                    "example": 267
+                },
+                "stages": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/entities.ContactFacet"
+                    }
+                },
+                "total": {
+                    "type": "integer",
+                    "example": 11831
+                }
+            }
+        },
+        "entities.ContactFilter": {
+            "type": "object",
+            "required": [
+                "areas",
+                "brands",
+                "consent",
+                "groups",
+                "interests",
+                "stages"
+            ],
+            "properties": {
+                "areas": {
+                    "description": "Areas holds \"valley\", \"outside\" and/or \"unknown\".",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "valley"
+                    ]
+                },
+                "brands": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "Saubhagya Construction"
+                    ]
+                },
+                "consent": {
+                    "description": "Consent is \"subscribed\", \"opted_out\" or empty for both.",
+                    "type": "string",
+                    "example": "subscribed"
+                },
+                "groups": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "Griha Pravesh event"
+                    ]
+                },
+                "interests": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "Naksa Pass"
+                    ]
+                },
+                "stages": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "new",
+                        "contacted"
+                    ]
                 }
             }
         },
@@ -4320,6 +5014,27 @@ const docTemplate = `{
                     "example": "Students"
                 }
             }
+        },
+        "entities.ContactStage": {
+            "type": "string",
+            "enum": [
+                "new",
+                "contacted",
+                "booked",
+                "customer",
+                "not_interested",
+                "stopped",
+                "lost"
+            ],
+            "x-enum-varnames": [
+                "ContactStageNew",
+                "ContactStageContacted",
+                "ContactStageBooked",
+                "ContactStageCustomer",
+                "ContactStageNotInterested",
+                "ContactStageStopped",
+                "ContactStageLost"
+            ]
         },
         "entities.Discord": {
             "type": "object",
@@ -4431,6 +5146,11 @@ const docTemplate = `{
                         "https://example.com/video.mp4"
                     ]
                 },
+                "batch_released_at": {
+                    "description": "BatchReleasedAt is when the batch worker released this bulk message to the phone queue.",
+                    "type": "string",
+                    "example": "2022-06-05T14:26:09.527976+03:00"
+                },
                 "contact": {
                     "type": "string",
                     "example": "+18005550100"
@@ -4444,6 +5164,11 @@ const docTemplate = `{
                     "example": "2022-06-05T14:26:02.302718+03:00"
                 },
                 "delivered_at": {
+                    "type": "string",
+                    "example": "2022-06-05T14:26:09.527976+03:00"
+                },
+                "dispatch_at": {
+                    "description": "DispatchAt is when a bulk message's batch is due to be released to the phone queue. It is kept after release.",
                     "type": "string",
                     "example": "2022-06-05T14:26:09.527976+03:00"
                 },
@@ -4849,6 +5574,59 @@ const docTemplate = `{
                 "SIM2"
             ]
         },
+        "entities.Segment": {
+            "type": "object",
+            "required": [
+                "count",
+                "created_at",
+                "description",
+                "filter",
+                "id",
+                "name",
+                "sendable_count",
+                "updated_at",
+                "user_id"
+            ],
+            "properties": {
+                "count": {
+                    "description": "Count is the number of contacts in the segment right now.",
+                    "type": "integer",
+                    "example": 1240
+                },
+                "created_at": {
+                    "type": "string",
+                    "example": "2022-06-05T14:26:02.302718+03:00"
+                },
+                "description": {
+                    "type": "string",
+                    "example": "New and contacted leads in the valley who asked about Naksa Pass"
+                },
+                "filter": {
+                    "$ref": "#/definitions/entities.ContactFilter"
+                },
+                "id": {
+                    "type": "string",
+                    "example": "32343a19-da5e-4b1b-a767-3298a73703cb"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "Construction · Naksa Pass · Valley"
+                },
+                "sendable_count": {
+                    "description": "SendableCount is the number of those contacts who have not opted out of SMS.",
+                    "type": "integer",
+                    "example": 1212
+                },
+                "updated_at": {
+                    "type": "string",
+                    "example": "2022-06-05T14:26:02.302718+03:00"
+                },
+                "user_id": {
+                    "type": "string",
+                    "example": "WB7DRDWrJZRGbYrv2CKGkqbzvqdC"
+                }
+            }
+        },
         "entities.SubscriptionName": {
             "type": "string",
             "enum": [
@@ -5056,6 +5834,23 @@ const docTemplate = `{
                 "phone_numbers"
             ],
             "properties": {
+                "area": {
+                    "type": "string",
+                    "example": "valley"
+                },
+                "brands": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "Saubhagya Construction"
+                    ]
+                },
+                "business_name": {
+                    "type": "string",
+                    "example": "Everest Boys Hostel"
+                },
                 "emails": {
                     "type": "array",
                     "items": {
@@ -5072,9 +5867,27 @@ const docTemplate = `{
                         "Staff"
                     ]
                 },
+                "interests": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "Naksa Pass",
+                        "3D Design"
+                    ]
+                },
                 "name": {
                     "type": "string",
                     "example": "Alice Smith"
+                },
+                "opt_out_reason": {
+                    "type": "string",
+                    "example": "replied STOP"
+                },
+                "opted_out": {
+                    "type": "boolean",
+                    "example": false
                 },
                 "phone_numbers": {
                     "type": "array",
@@ -5087,6 +5900,10 @@ const docTemplate = `{
                     "additionalProperties": {
                         "type": "string"
                     }
+                },
+                "stage": {
+                    "type": "string",
+                    "example": "new"
                 }
             }
         },
@@ -5107,10 +5924,28 @@ const docTemplate = `{
         "requests.ContactUpdateRequest": {
             "type": "object",
             "required": [
+                "business_name",
                 "name",
                 "phone_numbers"
             ],
             "properties": {
+                "area": {
+                    "type": "string",
+                    "example": "valley"
+                },
+                "brands": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "Saubhagya Construction"
+                    ]
+                },
+                "business_name": {
+                    "type": "string",
+                    "example": "Everest Boys Hostel"
+                },
                 "emails": {
                     "type": "array",
                     "items": {
@@ -5127,9 +5962,28 @@ const docTemplate = `{
                         "Staff"
                     ]
                 },
+                "interests": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "Naksa Pass",
+                        "3D Design"
+                    ]
+                },
                 "name": {
                     "type": "string",
                     "example": "Alice Smith"
+                },
+                "opt_out_reason": {
+                    "type": "string",
+                    "example": "replied STOP"
+                },
+                "opted_out": {
+                    "description": "OptedOut opts the contact out of (true) or back into (false) marketing SMS; omit to keep it unchanged.",
+                    "type": "boolean",
+                    "example": false
                 },
                 "phone_numbers": {
                     "type": "array",
@@ -5142,6 +5996,10 @@ const docTemplate = `{
                     "additionalProperties": {
                         "type": "string"
                     }
+                },
+                "stage": {
+                    "type": "string",
+                    "example": "new"
                 }
             }
         },
@@ -5258,6 +6116,11 @@ const docTemplate = `{
                     "description": "RequestID is an optional parameter used to track a request from the client's perspective",
                     "type": "string",
                     "example": "153554b5-ae44-44a0-8f4f-7bbac5657ad4"
+                },
+                "send_at": {
+                    "description": "SendAt schedules the first batch. When it is empty or in the past the messages start sending right away.\nBatches of 15 then follow at the phone's send rate.",
+                    "type": "string",
+                    "example": "2026-12-19T09:00:00+05:45"
                 },
                 "to": {
                     "type": "array",
@@ -5591,6 +6454,37 @@ const docTemplate = `{
                 }
             }
         },
+        "requests.SegmentPreview": {
+            "type": "object",
+            "required": [
+                "filter"
+            ],
+            "properties": {
+                "filter": {
+                    "$ref": "#/definitions/entities.ContactFilter"
+                }
+            }
+        },
+        "requests.SegmentStore": {
+            "type": "object",
+            "required": [
+                "filter",
+                "name"
+            ],
+            "properties": {
+                "description": {
+                    "type": "string",
+                    "example": "New and contacted leads in the valley who asked about Naksa Pass"
+                },
+                "filter": {
+                    "$ref": "#/definitions/entities.ContactFilter"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "Construction · Naksa Pass · Valley"
+                }
+            }
+        },
         "requests.UserNotificationUpdate": {
             "type": "object",
             "required": [
@@ -5835,6 +6729,27 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/entities.BulkMessage"
                     }
+                },
+                "message": {
+                    "type": "string",
+                    "example": "Request handled successfully"
+                },
+                "status": {
+                    "type": "string",
+                    "example": "success"
+                }
+            }
+        },
+        "responses.ContactFacetsResponse": {
+            "type": "object",
+            "required": [
+                "data",
+                "message",
+                "status"
+            ],
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/entities.ContactFacets"
                 },
                 "message": {
                     "type": "string",
@@ -6337,6 +7252,51 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/entities.Phone"
+                    }
+                },
+                "message": {
+                    "type": "string",
+                    "example": "Request handled successfully"
+                },
+                "status": {
+                    "type": "string",
+                    "example": "success"
+                }
+            }
+        },
+        "responses.SegmentResponse": {
+            "type": "object",
+            "required": [
+                "data",
+                "message",
+                "status"
+            ],
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/entities.Segment"
+                },
+                "message": {
+                    "type": "string",
+                    "example": "Request handled successfully"
+                },
+                "status": {
+                    "type": "string",
+                    "example": "success"
+                }
+            }
+        },
+        "responses.SegmentsResponse": {
+            "type": "object",
+            "required": [
+                "data",
+                "message",
+                "status"
+            ],
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/entities.Segment"
                     }
                 },
                 "message": {

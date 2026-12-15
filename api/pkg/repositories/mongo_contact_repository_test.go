@@ -11,7 +11,7 @@ import (
 )
 
 func TestMongoContactFilter_ScopesByUserAndSearchesContactFields(t *testing.T) {
-	filter := mongoContactFilter(entities.UserID("user-1"), "Alice", "")
+	filter := mongoContactFilter(entities.UserID("user-1"), IndexParams{Query: "Alice", Group: ""})
 
 	assert.Equal(t, bson.D{
 		{Key: "user_id", Value: "user-1"},
@@ -25,20 +25,20 @@ func TestMongoContactFilter_ScopesByUserAndSearchesContactFields(t *testing.T) {
 }
 
 func TestMongoContactFilter_WithoutSearchOnlyScopesByUser(t *testing.T) {
-	filter := mongoContactFilter(entities.UserID("user-1"), "", "")
+	filter := mongoContactFilter(entities.UserID("user-1"), IndexParams{Query: "", Group: ""})
 
 	assert.Equal(t, bson.D{{Key: "user_id", Value: "user-1"}}, filter)
 }
 
 func TestMongoContactFilter_FiltersByExactGroup(t *testing.T) {
-	filter := mongoContactFilter(entities.UserID("user-1"), "", "Students")
+	filter := mongoContactFilter(entities.UserID("user-1"), IndexParams{Query: "", Group: "Students"})
 
 	assert.Equal(t, bson.D{
 		{Key: "user_id", Value: "user-1"},
 		{Key: "groups", Value: "Students"},
 	}, filter)
 
-	withQuery := mongoContactFilter(entities.UserID("user-1"), "Alice", "Students")
+	withQuery := mongoContactFilter(entities.UserID("user-1"), IndexParams{Query: "Alice", Group: "Students"})
 	assert.Equal(t, bson.D{
 		{Key: "user_id", Value: "user-1"},
 		{Key: "groups", Value: "Students"},
@@ -52,7 +52,7 @@ func TestMongoContactFilter_FiltersByExactGroup(t *testing.T) {
 }
 
 func TestMongoContactFilter_TreatsSearchAsLiteralText(t *testing.T) {
-	filter := mongoContactFilter(entities.UserID("user-1"), "Alice.*", "")
+	filter := mongoContactFilter(entities.UserID("user-1"), IndexParams{Query: "Alice.*", Group: ""})
 
 	expectedExpression := bson.Regex{Pattern: `Alice\.\*`, Options: "i"}
 	assert.Equal(t, bson.D{

@@ -6,7 +6,10 @@ import {
   mdiClose,
   mdiContentSaveCheck,
   mdiEmailOutline,
+  mdiMapMarkerOutline,
+  mdiMessageOffOutline,
   mdiPlus,
+  mdiStairs,
   mdiTagOutline,
 } from '@mdi/js'
 import { parsePhoneNumberFromString } from 'libphonenumber-js'
@@ -14,6 +17,7 @@ import type { EntitiesContact } from '~~/shared/types/api'
 import { useContactsStore, type ContactInput } from '~/stores/contacts'
 import { toApiError } from '~/utils/api-error'
 import { ErrorMessages } from '~/utils/errors'
+import { CONTACT_AREAS, CONTACT_STAGES } from '~/utils/contact-audience'
 
 interface PropertyRow {
   key: string
@@ -31,6 +35,12 @@ interface ContactForm {
   phoneNumbers: PhoneNumberRow[]
   emails: string[]
   groups: string[]
+  brands: string[]
+  interests: string[]
+  stage: string
+  area: string
+  optedOut: boolean
+  optOutReason: string
   properties: PropertyRow[]
 }
 
@@ -65,11 +75,25 @@ const dialogTitle = computed(() =>
 const groupOptions = computed(() =>
   contactsStore.groups.map((item) => item.name),
 )
+const brandOptions = computed(() =>
+  (contactsStore.facets?.brands ?? []).map((item) => item.value),
+)
+const interestOptions = computed(() =>
+  (contactsStore.facets?.interests ?? []).map((item) => item.value),
+)
+const stageOptions = CONTACT_STAGES.map(({ value, title }) => ({
+  value,
+  title,
+}))
+const areaOptions = CONTACT_AREAS.map(({ value, title }) => ({
+  value: value === 'unknown' ? '' : value,
+  title,
+}))
 
 function phoneNumberRow(value = ''): PhoneNumberRow {
   return {
     value,
-    country: parsePhoneNumberFromString(value)?.country ?? 'US',
+    country: parsePhoneNumberFromString(value)?.country ?? 'NP',
   }
 }
 
@@ -80,6 +104,12 @@ function emptyForm(): ContactForm {
     phoneNumbers: [phoneNumberRow(props?.initialPhoneNumber)],
     emails: [''],
     groups: [],
+    brands: [],
+    interests: [],
+    stage: 'new',
+    area: '',
+    optedOut: false,
+    optOutReason: '',
     properties: [{ key: '', value: '' }],
   }
 }
@@ -100,6 +130,12 @@ function resetForm() {
         : [phoneNumberRow()],
       emails: contact.emails?.length ? [...contact.emails] : [''],
       groups: contact.groups ? [...contact.groups] : [],
+      brands: contact.brands ? [...contact.brands] : [],
+      interests: contact.interests ? [...contact.interests] : [],
+      stage: contact.stage || 'new',
+      area: contact.area ?? '',
+      optedOut: Boolean(contact.opted_out_at),
+      optOutReason: contact.opt_out_reason ?? '',
       properties: propertyEntries.length
         ? propertyEntries
         : [{ key: '', value: '' }],
@@ -165,6 +201,12 @@ function buildPayload(): ContactInput {
     groups: (form.value.groups ?? [])
       .map((value) => value.trim())
       .filter((value) => value.length > 0),
+    brands: form.value.brands.map((v) => v.trim()).filter(Boolean),
+    interests: form.value.interests.map((v) => v.trim()).filter(Boolean),
+    stage: form.value.stage,
+    area: form.value.area || 'unknown',
+    opted_out: form.value.optedOut,
+    opt_out_reason: form.value.optedOut ? form.value.optOutReason.trim() : '',
     properties,
   }
 }
@@ -235,6 +277,11 @@ watch(
       void contactsStore.loadGroups().catch(() => {
         // Groups are optional; the contact form still works without them.
       })
+      if (!contactsStore.facets) {
+        void contactsStore.loadFacets().catch(() => {
+          // Suggestions are optional; any brand or interest can be typed.
+        })
+      }
     }
   },
   { immediate: true },
@@ -388,6 +435,81 @@ watch(
             @click="removeEmail(index)"
           />
         </div>
+
+        <div class="d-flex align-center mt-4 mb-1">
+          <span class="text-subtitle-2">Audience</span>
+        </div>
+        <VCombobox
+          v-model="form.brands"
+          :items="brandOptions"
+          label="Brands"
+          placeholder="e.g Saubhagya Construction"
+          variant="outlined"
+          density="comfortable"
+          color="primary"
+          multiple
+          chips
+          closable-chips
+          hide-details="auto"
+          class="mb-3"
+        />
+        <VCombobox
+          v-model="form.interests"
+          :items="interestOptions"
+          label="Interests"
+          placeholder="e.g Naksa Pass, 3D Design"
+          variant="outlined"
+          density="comfortable"
+          color="primary"
+          multiple
+          chips
+          closable-chips
+          hide-details="auto"
+          class="mb-3"
+        />
+        <div class="d-flex ga-3 mb-1">
+          <VSelect
+            v-model="form.stage"
+            :items="stageOptions"
+            :prepend-inner-icon="mdiStairs"
+            label="Stage"
+            variant="outlined"
+            density="comfortable"
+            hide-details
+          />
+          <VSelect
+            v-model="form.area"
+            :items="areaOptions"
+            :prepend-inner-icon="mdiMapMarkerOutline"
+            label="Area"
+            variant="outlined"
+            density="comfortable"
+            hide-details
+          />
+        </div>
+        <VSwitch
+          v-model="form.optedOut"
+          color="error"
+          inset
+          hide-details
+          class="mt-1"
+        >
+          <template #label>
+            <VIcon :icon="mdiMessageOffOutline" size="small" class="mr-2" />
+            Opted out — never send marketing SMS
+          </template>
+        </VSwitch>
+        <VTextField
+          v-if="form.optedOut"
+          v-model="form.optOutReason"
+          label="Reason (optional)"
+          placeholder="e.g replied STOP, wrong number"
+          variant="outlined"
+          density="comfortable"
+          maxlength="255"
+          hide-details
+          class="mb-2"
+        />
 
         <div class="d-flex align-center mt-4 mb-1">
           <span class="text-subtitle-2">Groups</span>

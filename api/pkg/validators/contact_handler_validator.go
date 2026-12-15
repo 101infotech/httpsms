@@ -18,13 +18,15 @@ import (
 	"github.com/NdoleStudio/httpsms/pkg/requests"
 	"github.com/NdoleStudio/httpsms/pkg/telemetry"
 	"github.com/NdoleStudio/stacktrace"
+	"github.com/google/uuid"
 	"github.com/nyaruka/phonenumbers"
 	"github.com/thedevsaddam/govalidator"
 )
 
 const (
 	maxContactBatch          = 1000
-	maxContactUploadBytes    = 500 * 1024
+	maxContactUploadRows     = 5000
+	maxContactUploadBytes    = 2 * 1024 * 1024
 	contactUploadDocumentKey = "document"
 	contactUploadContactsKey = "contacts"
 	contactCSVColumnName     = "Name"
@@ -33,6 +35,12 @@ const (
 	contactCSVColumnEmails   = "Emails"
 	contactCSVColumnPhones   = "PhoneNumbers"
 	contactCSVColumnGroups   = "Groups"
+	contactCSVColumnBrands   = "Brands"
+	contactCSVColumnInterest = "Interests"
+	contactCSVColumnStage    = "Stage"
+	contactCSVColumnArea     = "Area"
+	contactCSVColumnOptedOut = "OptedOut"
+	contactCSVColumnOptOut   = "OptOutReason"
 	contactCSVContentType    = "text/csv"
 	contactCSVContentTypeAlt = "application/csv"
 	contactCSVContentTypeBin = "application/octet-stream"
@@ -81,15 +89,16 @@ func (validator *ContactHandlerValidator) ValidateStore(_ context.Context, reque
 // ValidateUpdate validates a contact update request.
 func (validator *ContactHandlerValidator) ValidateUpdate(_ context.Context, request requests.ContactUpdateRequest) url.Values {
 	result := url.Values{}
-	validator.validateItem(result, contactUploadContactsKey, "Contact", 1, requests.ContactItem{
-		Name:         request.Name,
-		BusinessName: request.BusinessName,
-		Emails:       request.Emails,
-		PhoneNumbers: request.PhoneNumbers,
-		Groups:       request.Groups,
-		Properties:   request.Properties,
-	})
+	validator.validateItem(result, contactUploadContactsKey, "Contact", 1, request.ToItem())
 	return result
+}
+
+func contactStageList() string {
+	values := make([]string, 0, len(entities.ContactStages))
+	for _, stage := range entities.ContactStages {
+		values = append(values, string(stage))
+	}
+	return strings.Join(values, ", ")
 }
 
 // ValidateGroupRename validates a contact group rename request.
@@ -119,17 +128,28 @@ func (validator *ContactHandlerValidator) ValidateIndex(_ context.Context, reque
 	result := govalidator.New(govalidator.Options{
 		Data: &request,
 		Rules: govalidator.MapData{
-			"limit":   []string{"required", "numeric"},
-			"skip":    []string{"required", "numeric"},
-			"query":   []string{"max:100"},
-			"group":   []string{"max:50"},
-			"sort_by": []string{"in:name,updated_at"},
+			"limit":    []string{"required", "numeric"},
+			"skip":     []string{"required", "numeric"},
+			"query":    []string{"max:100"},
+			"group":    []string{"max:50"},
+			"brand":    []string{"max:50"},
+			"interest": []string{"max:50"},
+			"stage":    []string{"in:" + strings.ReplaceAll(contactStageList(), " ", "")},
+			"area":     []string{"in:valley,outside,unknown"},
+			"consent":  []string{"in:subscribed,opted_out"},
+			"sort_by":  []string{"in:name,updated_at"},
 		},
 	}).ValidateStruct()
 
 	if limit, err := strconv.Atoi(request.Limit); request.Limit != "" && err == nil {
 		if limit < 1 || limit > 100 {
 			result.Add("limit", "The limit must be between 1 and 100.")
+		}
+	}
+
+	if request.Segment != "" {
+		if _, err := uuid.Parse(request.Segment); err != nil {
+			result.Add("segment", "The segment must be a valid segment ID.")
 		}
 	}
 
@@ -169,8 +189,8 @@ func (validator *ContactHandlerValidator) ValidateUpload(ctx context.Context, us
 		return nil, errors
 	}
 
-	if len(rows) > maxContactBatch {
-		result.Add(contactUploadDocumentKey, fmt.Sprintf("The uploaded file must contain no more than %d records.", maxContactBatch))
+	if len(rows) > maxContactUploadRows {
+		result.Add(contactUploadDocumentKey, fmt.Sprintf("The uploaded file must contain no more than %d records.", maxContactUploadRows))
 		return nil, result
 	}
 
@@ -186,6 +206,13 @@ func (validator *ContactHandlerValidator) ValidateUpload(ctx context.Context, us
 			Emails:       splitContactMultiValue(row.values[contactCSVColumnEmails]),
 			PhoneNumbers: splitContactMultiValue(row.values[contactCSVColumnPhones]),
 			Groups:       splitContactMultiValue(row.values[contactCSVColumnGroups]),
+			Brands:       splitContactMultiValue(row.values[contactCSVColumnBrands]),
+			Interests:    splitContactMultiValue(row.values[contactCSVColumnInterest]),
+			Stage:        row.values[contactCSVColumnStage],
+			Area:         row.values[contactCSVColumnArea],
+			OptedOut:     parseContactBool(row.values[contactCSVColumnOptedOut]),
+			OptOutReason: row.values[contactCSVColumnOptOut],
+			Properties:   row.properties,
 		})
 		items = append(items, item)
 		validator.validateItem(result, contactUploadDocumentKey, "Row", row.number, item)
@@ -243,6 +270,33 @@ func (validator *ContactHandlerValidator) validateItem(result url.Values, key st
 		result.Add(key, fmt.Sprintf("%s: A contact cannot belong to more than %d groups.", prefix, entities.MaxContactGroups))
 	}
 
+	if item.Stage != "" {
+		if _, ok := entities.ParseContactStage(item.Stage); !ok {
+			result.Add(key, fmt.Sprintf("%s: The stage [%s] must be one of [%s].", prefix, item.Stage, contactStageList()))
+		}
+	}
+
+	if _, ok := entities.ParseContactArea(item.Area); !ok {
+		result.Add(key, fmt.Sprintf("%s: The area [%s] must be one of [valley, outside, unknown].", prefix, item.Area))
+	}
+
+	if len(item.Brands) > entities.MaxContactLabels || len(item.Interests) > entities.MaxContactLabels {
+		result.Add(key, fmt.Sprintf("%s: A contact cannot have more than %d brands or interests.", prefix, entities.MaxContactLabels))
+	}
+
+	if len(item.Properties) > entities.MaxContactProperties {
+		result.Add(key, fmt.Sprintf("%s: A contact cannot have more than %d properties.", prefix, entities.MaxContactProperties))
+	}
+	for name, value := range item.Properties {
+		if utf8.RuneCountInString(name) > entities.MaxContactPropertyLength || utf8.RuneCountInString(value) > entities.MaxContactPropertyLength {
+			result.Add(key, fmt.Sprintf("%s: The property [%s] must not be longer than %d characters.", prefix, name, entities.MaxContactPropertyLength))
+		}
+	}
+
+	if utf8.RuneCountInString(item.OptOutReason) > maxContactBusinessName {
+		result.Add(key, fmt.Sprintf("%s: The opt-out reason must be at most %d characters.", prefix, maxContactBusinessName))
+	}
+
 	for _, group := range item.Groups {
 		cleanGroup := strings.TrimSpace(group)
 		if cleanGroup == "" {
@@ -260,7 +314,7 @@ func (validator *ContactHandlerValidator) parseContactUploadBytes(ctxLogger tele
 	result := url.Values{}
 
 	if header.Size > maxContactUploadBytes {
-		result.Add(contactUploadDocumentKey, "The CSV file must be less than or equal to 500 KB.")
+		result.Add(contactUploadDocumentKey, "The CSV file must be less than or equal to 2 MB.")
 		return nil, result
 	}
 
@@ -284,7 +338,7 @@ func (validator *ContactHandlerValidator) parseContactUploadBytes(ctxLogger tele
 	}
 
 	if len(content) > maxContactUploadBytes {
-		result.Add(contactUploadDocumentKey, "The CSV file must be less than or equal to 500 KB.")
+		result.Add(contactUploadDocumentKey, "The CSV file must be less than or equal to 2 MB.")
 		return nil, result
 	}
 
@@ -292,8 +346,9 @@ func (validator *ContactHandlerValidator) parseContactUploadBytes(ctxLogger tele
 }
 
 type contactCSVRow struct {
-	number int
-	values map[string]string
+	number     int
+	values     map[string]string
+	properties map[string]string
 }
 
 func (validator *ContactHandlerValidator) parseContactCSV(ctxLogger telemetry.Logger, userID entities.UserID, filename string, content []byte) ([]contactCSVRow, url.Values) {
@@ -312,9 +367,9 @@ func (validator *ContactHandlerValidator) parseContactCSV(ctxLogger telemetry.Lo
 		return nil, result
 	}
 
-	columnIndexes, ok := contactCSVColumnIndexes(headers)
+	columnIndexes, propertyIndexes, ok := contactCSVColumnIndexes(headers)
 	if !ok {
-		result.Add(contactUploadDocumentKey, "The uploaded CSV file must contain the columns [Name, Emails, PhoneNumbers].")
+		result.Add(contactUploadDocumentKey, "The uploaded CSV file must contain the columns [Name, PhoneNumbers].")
 		return nil, result
 	}
 
@@ -332,20 +387,19 @@ func (validator *ContactHandlerValidator) parseContactCSV(ctxLogger telemetry.Lo
 			return nil, result
 		}
 
-		values := map[string]string{
-			contactCSVColumnName:   record[columnIndexes[contactCSVColumnName]],
-			contactCSVColumnEmails: record[columnIndexes[contactCSVColumnEmails]],
-			contactCSVColumnPhones: record[columnIndexes[contactCSVColumnPhones]],
+		values := make(map[string]string, len(columnIndexes))
+		for column, index := range columnIndexes {
+			values[column] = record[index]
 		}
-		if groupIndex, found := columnIndexes[contactCSVColumnGroups]; found {
-			values[contactCSVColumnGroups] = record[groupIndex]
+		properties := make(map[string]string, len(propertyIndexes))
+		for key, index := range propertyIndexes {
+			if value := strings.TrimSpace(record[index]); value != "" {
+				properties[key] = value
+			}
 		}
-		if businessIndex, found := columnIndexes[contactCSVColumnBusiness]; found {
-			values[contactCSVColumnBusiness] = record[businessIndex]
-		}
-		row := contactCSVRow{number: rowNumber, values: values}
+		row := contactCSVRow{number: rowNumber, values: values, properties: properties}
 		rows = append(rows, row)
-		if len(rows) > maxContactBatch {
+		if len(rows) > maxContactUploadRows {
 			return rows, result
 		}
 	}
@@ -353,29 +407,54 @@ func (validator *ContactHandlerValidator) parseContactCSV(ctxLogger telemetry.Lo
 	return rows, result
 }
 
-func contactCSVColumnIndexes(headers []string) (map[string]int, bool) {
-	required := []string{contactCSVColumnName, contactCSVColumnEmails, contactCSVColumnPhones}
+// contactCSVColumns are the known upload columns, matched in any casing and
+// with or without spaces. Any other column becomes a contact property.
+var contactCSVColumns = []string{
+	contactCSVColumnName, contactCSVColumnBusiness, contactCSVColumnEmails, contactCSVColumnPhones,
+	contactCSVColumnGroups, contactCSVColumnBrands, contactCSVColumnInterest, contactCSVColumnStage,
+	contactCSVColumnArea, contactCSVColumnOptedOut, contactCSVColumnOptOut,
+}
+
+func contactCSVColumnIndexes(headers []string) (map[string]int, map[string]int, bool) {
 	indexes := map[string]int{}
+	properties := map[string]int{}
 	for index, header := range headers {
-		trimmed := strings.TrimSpace(header)
-		indexes[trimmed] = index
-		// The Groups column is optional and accepted in any casing.
-		if strings.EqualFold(trimmed, contactCSVColumnGroups) {
-			indexes[contactCSVColumnGroups] = index
+		trimmed := strings.TrimSpace(strings.TrimPrefix(header, "\uFEFF"))
+		key := strings.ToLower(strings.NewReplacer(" ", "", "_", "").Replace(trimmed))
+		matched := false
+		for _, column := range contactCSVColumns {
+			if key == strings.ToLower(column) {
+				indexes[column] = index
+				matched = true
+				break
+			}
 		}
-		// The BusinessName column is optional and accepted in any casing, with or without a space.
-		if strings.EqualFold(strings.ReplaceAll(trimmed, " ", ""), contactCSVColumnBusiness) {
-			indexes[contactCSVColumnBusiness] = index
+		if !matched && trimmed != "" {
+			properties[trimmed] = index
 		}
 	}
 
-	for _, column := range required {
+	for _, column := range []string{contactCSVColumnName, contactCSVColumnPhones} {
 		if _, ok := indexes[column]; !ok {
-			return nil, false
+			return nil, nil, false
 		}
 	}
 
-	return indexes, true
+	return indexes, properties, true
+}
+
+// parseContactBool reads yes/no style CSV values; an empty value returns nil.
+func parseContactBool(value string) *bool {
+	var result bool
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "yes", "y", "true", "1", "opted_out", "opted out":
+		result = true
+	case "no", "n", "false", "0", "subscribed":
+		result = false
+	default:
+		return nil
+	}
+	return &result
 }
 
 func isContactCSVFile(header *multipart.FileHeader) bool {

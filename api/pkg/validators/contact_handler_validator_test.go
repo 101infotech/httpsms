@@ -342,13 +342,13 @@ func TestContactValidator_ValidateUpload_RejectsCSVWithUnrelatedMIME(t *testing.
 
 func TestContactValidator_ValidateUpload_RejectsOversizedFile(t *testing.T) {
 	validator := newContactUploadValidator()
-	header := multipartFileHeader(t, "contacts.csv", "text/csv", strings.Repeat("a", 500*1024+1))
+	header := multipartFileHeader(t, "contacts.csv", "text/csv", strings.Repeat("a", 2*1024*1024+1))
 
 	items, errs := validator.ValidateUpload(context.Background(), entities.UserID("user-1"), header)
 
 	assert.Nil(t, items)
 	require.NotEmpty(t, errs.Get("document"))
-	assert.Contains(t, errs["document"][0], "500 KB")
+	assert.Contains(t, errs["document"][0], "2 MB")
 }
 
 func TestContactValidator_ValidateUpload_RejectsMalformedCSV(t *testing.T) {
@@ -370,13 +370,13 @@ func TestContactValidator_ValidateUpload_RejectsMissingRequiredColumns(t *testin
 
 	assert.Nil(t, items)
 	require.NotEmpty(t, errs.Get("document"))
-	assert.Contains(t, errs["document"][0], "Name, Emails, PhoneNumbers")
+	assert.Contains(t, errs["document"][0], "Name, PhoneNumbers")
 }
 
-func TestContactValidator_ValidateUpload_RejectsMoreThan1000Rows(t *testing.T) {
+func TestContactValidator_ValidateUpload_RejectsMoreThan5000Rows(t *testing.T) {
 	validator := newContactUploadValidator()
 	rows := []string{"Name,Emails,PhoneNumbers"}
-	for range 1001 {
+	for range 5001 {
 		rows = append(rows, "Alice,alice@example.com,+18005550199")
 	}
 	header := multipartFileHeader(t, "contacts.csv", "text/csv", strings.Join(rows, "\n"))
@@ -385,7 +385,45 @@ func TestContactValidator_ValidateUpload_RejectsMoreThan1000Rows(t *testing.T) {
 
 	assert.Nil(t, items)
 	require.NotEmpty(t, errs.Get("document"))
-	assert.Contains(t, errs["document"][0], "1000")
+	assert.Contains(t, errs["document"][0], "5000")
+}
+
+func TestContactValidator_ValidateUpload_ReadsAudienceColumnsAndProperties(t *testing.T) {
+	validator := newContactUploadValidator()
+	header := multipartFileHeader(t, "contacts.csv", "text/csv", strings.Join([]string{
+		"Name,PhoneNumbers,Brands,Interests,Stage,Area,Opted Out,OptOutReason,City,ERP IDs",
+		`Ram Thapa,+9779851000001,"Saubhagya Construction; Saubhagya Ghar",Naksa Pass;3D Design,Not Interested,Outside Valley,yes,wrong number,Pokhara,`,
+		`Sita Rai,+9779841000002,Kurakani Gharko,Free Class,,,,,,erp-7`,
+	}, "\n"))
+
+	items, errs := validator.ValidateUpload(context.Background(), entities.UserID("user-1"), header)
+
+	require.Empty(t, errs)
+	require.Len(t, items, 2)
+	assert.Equal(t, []string{"Saubhagya Construction", "Saubhagya Ghar"}, items[0].Brands)
+	assert.Equal(t, []string{"Naksa Pass", "3D Design"}, items[0].Interests)
+	assert.Equal(t, "not_interested", items[0].Stage)
+	assert.Equal(t, "outside", items[0].Area)
+	require.NotNil(t, items[0].OptedOut)
+	assert.True(t, *items[0].OptedOut)
+	assert.Equal(t, "wrong number", items[0].OptOutReason)
+	assert.Equal(t, map[string]string{"City": "Pokhara"}, items[0].Properties)
+	assert.Nil(t, items[1].OptedOut)
+	assert.Equal(t, map[string]string{"ERP IDs": "erp-7"}, items[1].Properties)
+}
+
+func TestContactValidator_ValidateUpload_RejectsUnknownStageAndArea(t *testing.T) {
+	validator := newContactUploadValidator()
+	header := multipartFileHeader(t, "contacts.csv", "text/csv", strings.Join([]string{
+		"Name,PhoneNumbers,Stage,Area",
+		"Ram Thapa,+9779851000001,hot lead,pokhara",
+	}, "\n"))
+
+	_, errs := validator.ValidateUpload(context.Background(), entities.UserID("user-1"), header)
+
+	require.Len(t, errs["document"], 2)
+	assert.Contains(t, errs["document"][0], "stage [hot lead]")
+	assert.Contains(t, errs["document"][1], "area [pokhara]")
 }
 
 func TestContactValidator_ValidateUpload_ReturnsRowIndexedValidationErrors(t *testing.T) {

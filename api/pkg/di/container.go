@@ -454,6 +454,10 @@ ALTER TABLE discords ADD CONSTRAINT IF NOT EXISTS uni_discords_server_id CHECK (
 		container.logger.Fatal(stacktrace.Propagatef(err, "cannot migrate %T", &entities.PhoneAPIKey{}))
 	}
 
+	if err = db.AutoMigrate(&entities.Segment{}); err != nil {
+		container.logger.Fatal(stacktrace.Propagatef(err, "cannot migrate %T", &entities.Segment{}))
+	}
+
 	if err = db.AutoMigrate(&entities.Contact{}); err != nil {
 		container.logger.Fatal(stacktrace.Propagatef(err, "cannot migrate %T", &entities.Contact{}))
 	}
@@ -822,7 +826,36 @@ func (container *Container) ContactHandler() (h *handlers.ContactHandler) {
 		container.Tracer(),
 		container.ContactHandlerValidator(),
 		container.ContactService(),
+		container.SegmentService(),
 		container.EntitlementService(),
+	)
+}
+
+// SegmentRepository creates a new instance of repositories.SegmentRepository
+func (container *Container) SegmentRepository() repositories.SegmentRepository {
+	container.logger.Debug("creating GORM repositories.SegmentRepository")
+	return repositories.NewGormSegmentRepository(container.Logger(), container.Tracer(), container.DB())
+}
+
+// SegmentService creates a new instance of services.SegmentService
+func (container *Container) SegmentService() (service *services.SegmentService) {
+	container.logger.Debug(fmt.Sprintf("creating %T", service))
+	return services.NewSegmentService(
+		container.Logger(),
+		container.Tracer(),
+		container.SegmentRepository(),
+		container.ContactRepository(),
+	)
+}
+
+// SegmentHandler creates a new instance of handlers.SegmentHandler
+func (container *Container) SegmentHandler() (h *handlers.SegmentHandler) {
+	container.logger.Debug(fmt.Sprintf("creating %T", h))
+	return handlers.NewSegmentHandler(
+		container.Logger(),
+		container.Tracer(),
+		validators.NewSegmentHandlerValidator(container.Logger(), container.Tracer()),
+		container.SegmentService(),
 	)
 }
 
@@ -1500,6 +1533,16 @@ func (container *Container) RegisterContactListeners() {
 	for event, handler := range routes {
 		container.EventDispatcher().Subscribe(event, handler)
 	}
+
+	// The same listener removes a deleted user's saved segments.
+	_, segmentRoutes := listeners.NewContactListener(
+		container.Logger(),
+		container.Tracer(),
+		container.SegmentService(),
+	)
+	for event, handler := range segmentRoutes {
+		container.EventDispatcher().Subscribe(event, handler)
+	}
 }
 
 // RegisterEmailNotificationListeners registers event listeners for listeners.EmailNotificationListener
@@ -1796,6 +1839,7 @@ func (container *Container) RegisterMessageThreadRoutes() {
 func (container *Container) RegisterContactRoutes() {
 	container.logger.Debug(fmt.Sprintf("registering %T routes", &handlers.ContactHandler{}))
 	container.ContactHandler().RegisterRoutes(container.App(), container.AuthenticatedMiddleware())
+	container.SegmentHandler().RegisterRoutes(container.App(), container.AuthenticatedMiddleware())
 }
 
 // RegisterHeartbeatRoutes registers routes for the /heartbeats prefix

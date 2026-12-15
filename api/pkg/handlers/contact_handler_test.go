@@ -215,6 +215,15 @@ func newContactHandlerTestAppWithEntitlements(
 	entitlementsEnabled bool,
 	subscriptionName entities.SubscriptionName,
 ) *fiber.App {
+	return newContactHandlerTestAppWithSegments(repo, newSegmentHandlerFakeRepo(), entitlementsEnabled, subscriptionName)
+}
+
+func newContactHandlerTestAppWithSegments(
+	repo repositories.ContactRepository,
+	segments repositories.SegmentRepository,
+	entitlementsEnabled bool,
+	subscriptionName entities.SubscriptionName,
+) *fiber.App {
 	logger := &messageThreadHandlerNoopLogger{}
 	tracer := telemetry.NewOtelLogger("test", logger)
 	contactCache, err := ristretto.NewCache[string, services.ContactCacheEntry](&ristretto.Config[string, services.ContactCacheEntry]{
@@ -230,7 +239,8 @@ func newContactHandlerTestAppWithEntitlements(
 		entitlementsEnabled,
 		&contactHandlerEntitlementUserRepo{subscriptionName: subscriptionName},
 	)
-	handler := NewContactHandler(logger, tracer, validators.NewContactHandlerValidator(logger, tracer), service, entitlementService)
+	segmentService := services.NewSegmentService(logger, tracer, segments, repo)
+	handler := NewContactHandler(logger, tracer, validators.NewContactHandlerValidator(logger, tracer), service, segmentService, entitlementService)
 
 	app := fiber.New()
 	app.Use(func(c fiber.Ctx) error {
@@ -749,4 +759,49 @@ func TestContactService_WiresIntoMessageThreadService(t *testing.T) {
 	// contactMapProvider interface expected by NewMessageThreadService.
 	threadService := services.NewMessageThreadService(logger, tracer, nil, nil, nil, contactService)
 	require.NotNil(t, threadService)
+}
+
+func (r *contactHandlerFakeRepo) UpdateMany(ctx context.Context, contacts []*entities.Contact) error {
+	for _, contact := range contacts {
+		if err := r.Update(ctx, contact); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *contactHandlerFakeRepo) Facets(context.Context, entities.UserID) (*entities.ContactFacets, error) {
+	return &entities.ContactFacets{}, nil
+}
+
+func TestContactHandler_Index_AppliesSavedSegmentAndQueryFilters(t *testing.T) {
+	repo := &contactHandlerFakeRepo{}
+	segments := newSegmentHandlerFakeRepo()
+	segmentID := uuid.New()
+	require.NoError(t, segments.Store(context.Background(), &entities.Segment{
+		ID: segmentID, UserID: contactHandlerTestUserID, Name: "Valley",
+		Filter: entities.ContactFilter{Areas: []string{"valley"}, Stages: []string{"new", "contacted"}},
+	}))
+	app := newContactHandlerTestAppWithSegments(repo, segments, false, entities.SubscriptionNameFree)
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/contacts?segment="+segmentID.String()+"&consent=subscribed", nil)
+	resp, err := app.Test(req, fiber.TestConfig{Timeout: time.Second})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	_, _, _, indexParams := repo.snapshot()
+	require.Len(t, indexParams, 1)
+	require.NotNil(t, indexParams[0].Segment)
+	assert.Equal(t, []string{"valley"}, indexParams[0].Segment.Areas)
+	assert.Equal(t, entities.ContactConsentSubscribed, indexParams[0].Contact.Consent)
+
+	missing := httptest.NewRequest(http.MethodGet, "/v1/contacts?segment="+uuid.NewString(), nil)
+	resp, err = app.Test(missing, fiber.TestConfig{Timeout: time.Second})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+
+	invalid := httptest.NewRequest(http.MethodGet, "/v1/contacts?segment=nope", nil)
+	resp, err = app.Test(invalid, fiber.TestConfig{Timeout: time.Second})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
 }

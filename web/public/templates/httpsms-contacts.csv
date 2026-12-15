@@ -1,4 +1,4 @@
-Name,BusinessName,Emails,PhoneNumbers
-John Doe,,john@example.com,+18005550199
-Jane Smith,Everest Boys Hostel,jane@example.com;jane.work@example.com,+18005550100;+18005550111
-Acme Support,Acme Inc,,+18005550122
+Name,BusinessName,Emails,PhoneNumbers,Groups,Brands,Interests,Stage,Area,OptedOut,OptOutReason,City
+Ram Thapa,,ram@example.com,+9779851000001,,Saubhagya Construction,Naksa Pass;3D Design,new,valley,,,Lalitpur
+Sita Rai,,,+9779841000002;+9779801000003,Griha Pravesh event,Saubhagya Ghar,Renovation,customer,valley,,,Kathmandu
+Hari Shrestha,Shrestha Builders,,+9779861000004,,Kurakani Gharko,Free Class,contacted,outside,yes,replied STOP,Pokhara

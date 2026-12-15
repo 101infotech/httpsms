@@ -24,6 +24,7 @@ type ContactHandler struct {
 	tracer             telemetry.Tracer
 	validator          *validators.ContactHandlerValidator
 	service            *services.ContactService
+	segmentService     *services.SegmentService
 	entitlementService *services.EntitlementService
 }
 
@@ -33,6 +34,7 @@ func NewContactHandler(
 	tracer telemetry.Tracer,
 	validator *validators.ContactHandlerValidator,
 	service *services.ContactService,
+	segmentService *services.SegmentService,
 	entitlementService *services.EntitlementService,
 ) (h *ContactHandler) {
 	return &ContactHandler{
@@ -40,6 +42,7 @@ func NewContactHandler(
 		tracer:             tracer,
 		validator:          validator,
 		service:            service,
+		segmentService:     segmentService,
 		entitlementService: entitlementService,
 	}
 }
@@ -50,6 +53,7 @@ func (h *ContactHandler) RegisterRoutes(router fiber.Router, middlewares ...fibe
 	h.register(router, fiber.MethodPost, "/v1/contacts", middlewares, h.Store)
 	h.register(router, fiber.MethodPost, "/v1/contacts/upload", middlewares, h.Upload)
 	h.register(router, fiber.MethodGet, "/v1/contacts/groups", middlewares, h.Groups)
+	h.register(router, fiber.MethodGet, "/v1/contacts/facets", middlewares, h.Facets)
 	h.register(router, fiber.MethodPut, "/v1/contacts/groups/:name", middlewares, h.RenameGroup)
 	h.register(router, fiber.MethodDelete, "/v1/contacts/groups/:name", middlewares, h.DeleteGroup)
 	// Keep the parameterised contact routes last so /contacts/groups is not
@@ -68,6 +72,12 @@ func (h *ContactHandler) RegisterRoutes(router fiber.Router, middlewares ...fibe
 // @Param        skip	query  int  	false	"number of contacts to skip"	minimum(0)
 // @Param        query	query  string  	false 	"filter contacts containing query"
 // @Param        group	query  string  	false 	"filter contacts belonging to the exact group"
+// @Param        brand	query  string  	false 	"filter contacts with this brand"
+// @Param        interest	query  string  	false 	"filter contacts with this interest"
+// @Param        stage	query  string  	false 	"filter contacts in this stage" Enums(new, contacted, booked, customer, not_interested, stopped, lost)
+// @Param        area	query  string  	false 	"filter contacts in this area" Enums(valley, outside, unknown)
+// @Param        consent	query  string  	false 	"filter by marketing SMS consent" Enums(subscribed, opted_out)
+// @Param        segment	query  string  	false 	"only contacts in this saved segment (ID)"
 // @Param        sort_by	query  string  	false 	"field to sort contacts by" Enums(name, updated_at)
 // @Param        sort_descending	query  bool  	false 	"sort contacts in descending order"
 // @Param        limit	query  int  	false	"number of contacts to return"	minimum(1)	maximum(100)
@@ -95,6 +105,17 @@ func (h *ContactHandler) Index(c fiber.Ctx) error {
 
 	userID := h.userIDFomContext(c)
 	params := sanitized.ToIndexParams()
+	if sanitized.Segment != "" {
+		filter, err := h.segmentService.Filter(ctx, userID, uuid.MustParse(sanitized.Segment))
+		if stacktrace.GetCode(err) == repositories.ErrCodeNotFound {
+			return h.responseNotFound(c, fmt.Sprintf("cannot find segment with ID [%s]", sanitized.Segment))
+		}
+		if err != nil {
+			ctxLogger.Error(stacktrace.Propagatef(err, "cannot load segment [%s] for user [%s]", sanitized.Segment, userID))
+			return h.responseInternalServerError(c)
+		}
+		params.Segment = filter
+	}
 	contacts, err := h.service.Index(ctx, userID, params)
 	if err != nil {
 		ctxLogger.Error(stacktrace.Propagatef(err, "cannot list contacts for user [%s]", userID))
@@ -297,10 +318,16 @@ func (h *ContactHandler) Upload(c fiber.Ctx) error {
 	}
 
 	// items are already sanitized by ValidateUpload (SanitizeContactItem), so
-	// build the persistable records directly without re-sanitizing.
+	// build the persistable records directly without re-sanitizing. Rows whose
+	// phone number already belongs to a contact update that contact.
 	request := requests.ContactStoreRequest{Contacts: items}
-	contacts := request.ToContacts(userID)
-	result, err := h.checkCreateEntitlement(ctx, userID, len(contacts))
+	prepared, err := h.service.PrepareImport(ctx, userID, request.ToContacts(userID))
+	if err != nil {
+		ctxLogger.Error(stacktrace.Propagatef(err, "cannot prepare import of [%d] contacts for user [%s]", len(items), userID))
+		return h.responseInternalServerError(c)
+	}
+
+	result, err := h.checkCreateEntitlement(ctx, userID, len(prepared.Create))
 	if err != nil {
 		ctxLogger.Error(stacktrace.Propagatef(err, "cannot check contact entitlement for user [%s]", userID))
 		return h.responseInternalServerError(c)
@@ -309,12 +336,40 @@ func (h *ContactHandler) Upload(c fiber.Ctx) error {
 		return h.responsePaymentRequired(c, result.Message)
 	}
 
-	if err = h.service.CreateMany(ctx, userID, contacts); err != nil {
-		ctxLogger.Error(stacktrace.Propagatef(err, "cannot import [%d] contacts for user [%s]", len(contacts), userID))
+	if err = h.service.CommitImport(ctx, userID, prepared); err != nil {
+		ctxLogger.Error(stacktrace.Propagatef(err, "cannot import [%d] contacts for user [%s]", len(items), userID))
 		return h.responseInternalServerError(c)
 	}
 
-	return h.responseCreated(c, fmt.Sprintf("imported %d %s", len(contacts), h.pluralize("contact", len(contacts))), contacts)
+	contacts := append(append([]*entities.Contact{}, prepared.Create...), prepared.Update...)
+	return h.responseCreated(c, fmt.Sprintf(
+		"imported %d new %s and updated %d existing",
+		len(prepared.Create), h.pluralize("contact", len(prepared.Create)), len(prepared.Update),
+	), contacts)
+}
+
+// Facets returns the values contacts can be filtered by.
+// @Summary      Contact filter values
+// @Description  Returns the brands, interests, stages and areas of the user's contacts with the number of contacts for each, plus the total and opted-out counts.
+// @Security	 ApiKeyAuth
+// @Tags         Contacts
+// @Produce      json
+// @Success      200 	{object}	responses.ContactFacetsResponse
+// @Failure 	 401    {object}	responses.Unauthorized
+// @Failure      500	{object}	responses.InternalServerError
+// @Router       /contacts/facets [get]
+func (h *ContactHandler) Facets(c fiber.Ctx) error {
+	ctx, span, ctxLogger := h.tracer.StartFromFiberCtxWithLogger(c, h.logger)
+	defer span.End()
+
+	userID := h.userIDFomContext(c)
+	facets, err := h.service.Facets(ctx, userID)
+	if err != nil {
+		ctxLogger.Error(stacktrace.Propagatef(err, "cannot load contact facets for user [%s]", userID))
+		return h.responseInternalServerError(c)
+	}
+
+	return h.responseOK(c, "fetched contact filter values", facets)
 }
 
 // Update updates a single contact.

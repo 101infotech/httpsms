@@ -65,6 +65,8 @@ let campaignSkip = 0
 
 const composeFrom = ref('')
 const selectedGroups = ref<string[]>([])
+const selectedSegments = ref<string[]>([])
+const optedOutSkipped = ref(0)
 const typedNumbers = ref('')
 const composeContent = ref('')
 const groupPhoneNumbers = ref<string[]>([])
@@ -104,6 +106,13 @@ const groupItems = computed(() =>
   contactsStore.groups.map((group) => ({
     title: `${group.name} (${group.count})`,
     value: group.name,
+  })),
+)
+
+const segmentItems = computed(() =>
+  contactsStore.segments.map((segment) => ({
+    title: `${segment.name} (${segment.sendable_count.toLocaleString()})`,
+    value: segment.id,
   })),
 )
 
@@ -260,28 +269,35 @@ watch(
 )
 
 async function resolveGroupRecipients() {
-  const groups = [...selectedGroups.value]
+  // Groups and segments both resolve to contacts. Contacts who opted out of
+  // marketing SMS are left out and counted so the sender can see why.
+  const sources: Record<string, string>[] = [
+    ...selectedGroups.value.map((group) => ({ group })),
+    ...selectedSegments.value.map((segment) => ({ segment })),
+  ]
   const generation = ++resolveGroupsGeneration
 
-  if (groups.length === 0) {
+  if (sources.length === 0) {
     groupPhoneNumbers.value = []
+    optedOutSkipped.value = 0
     resolvingGroups.value = false
     return
   }
 
   resolvingGroups.value = true
   const numbers = new Set<string>()
+  const optedOut = new Set<string>()
 
   try {
     const api = useApi()
-    for (const group of groups) {
+    for (const source of sources) {
       let skip = 0
       for (;;) {
         const response = await api<{ data: EntitiesContact[] }>(
           '/v1/contacts',
           {
             params: {
-              group,
+              ...source,
               skip,
               limit: 100,
             },
@@ -289,6 +305,10 @@ async function resolveGroupRecipients() {
         )
         const page = response.data ?? []
         for (const contact of page) {
+          if (contact.opted_out_at) {
+            optedOut.add(contact.id)
+            continue
+          }
           for (const number of contact.phone_numbers ?? []) {
             numbers.add(number)
           }
@@ -299,14 +319,16 @@ async function resolveGroupRecipients() {
     }
     if (generation === resolveGroupsGeneration) {
       groupPhoneNumbers.value = [...numbers]
+      optedOutSkipped.value = optedOut.size
     }
   } catch (error: unknown) {
     if (generation === resolveGroupsGeneration) {
       groupPhoneNumbers.value = []
+      optedOutSkipped.value = 0
       notificationsStore.addNotification({
         message: getApiErrorMessage(
           error,
-          'Error while loading the contacts of the selected groups',
+          'Error while loading the contacts of the selected groups and segments',
         ),
         type: 'error',
       })
@@ -319,7 +341,7 @@ async function resolveGroupRecipients() {
 }
 
 watch(
-  selectedGroups,
+  [selectedGroups, selectedSegments],
   () => {
     void resolveGroupRecipients()
   },
@@ -604,6 +626,7 @@ onMounted(async () => {
   await Promise.allSettled([
     phonesStore.loadPhones(),
     contactsStore.loadGroups(),
+    contactsStore.loadSegments(),
   ])
   loading.value = false
   await fetchCampaigns(true)
@@ -633,8 +656,8 @@ onMounted(async () => {
           <VCol cols="12" md="10" offset-md="1" xxl="8" offset-xxl="2">
             <h5 class="text-headline-large mb-3 mt-3">Bulk Messages</h5>
             <p class="text-medium-emphasis">
-              Compose a message for contact groups or typed numbers, or upload
-              our bulk SMS
+              Compose a message for segments, contact groups or typed numbers,
+              or upload our bulk SMS
               <a
                 class="text-decoration-none hover:text-decoration-underline"
                 download
@@ -672,7 +695,7 @@ onMounted(async () => {
                 <VCard class="sg-card pa-2 pa-sm-4" variant="flat">
                   <VCardText>
                     <VRow density="comfortable">
-                      <VCol cols="12" md="6">
+                      <VCol cols="12" md="4">
                         <VSelect
                           v-model="composeFrom"
                           :items="phoneItems"
@@ -683,7 +706,22 @@ onMounted(async () => {
                           hide-details
                         />
                       </VCol>
-                      <VCol cols="12" md="6">
+                      <VCol cols="12" md="4">
+                        <VSelect
+                          v-model="selectedSegments"
+                          :items="segmentItems"
+                          label="Segments"
+                          color="primary"
+                          variant="outlined"
+                          density="comfortable"
+                          multiple
+                          chips
+                          closable-chips
+                          hide-details
+                          no-data-text="No segments yet. Save one from the Contacts page."
+                        />
+                      </VCol>
+                      <VCol cols="12" md="4">
                         <VSelect
                           v-model="selectedGroups"
                           :items="groupItems"
@@ -748,6 +786,10 @@ onMounted(async () => {
                             )
                           }}
                           skipped</span
+                        ><span v-if="optedOutSkipped">
+                          ·
+                          {{ optedOutSkipped.toLocaleString() }} opted out left
+                          out</span
                         >
                       </VChip>
                       <VProgressCircular
@@ -760,7 +802,7 @@ onMounted(async () => {
                         v-if="resolvingGroups"
                         class="text-caption text-medium-emphasis"
                       >
-                        Loading group members…
+                        Loading recipients…
                       </span>
                     </div>
 
