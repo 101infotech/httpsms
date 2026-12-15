@@ -1400,8 +1400,12 @@ onBeforeUnmount(() => {
   gap: 6px;
   height: 36px;
   padding: 0 14px;
+  border: 0;
   border-radius: 999px;
+  background: transparent;
   color: inherit;
+  cursor: pointer;
+  font-family: inherit;
   font-size: 14px;
   font-weight: 600;
   white-space: nowrap;
