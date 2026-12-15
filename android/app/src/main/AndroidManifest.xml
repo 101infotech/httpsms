@@ -44,7 +44,16 @@
             </intent-filter>
         </activity>
         <activity android:name=".LoginActivity" android:screenOrientation="portrait"
-            tools:ignore="LockedOrientationActivity" />
+            android:exported="true" android:launchMode="singleTop"
+            tools:ignore="LockedOrientationActivity">
+            <!-- Pairing links from the Saubhagya AI dashboard: saubhagyasms://pair?server=…&key=… -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="saubhagyasms" android:host="pair" />
+            </intent-filter>
+        </activity>
         <activity android:name=".SettingsActivity" android:screenOrientation="portrait"
             tools:ignore="LockedOrientationActivity" />
         <activity

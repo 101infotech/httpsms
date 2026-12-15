@@ -34,6 +34,8 @@ class LoginActivity : AppCompatActivity() {
         redirectToMain()
         
         viewModel.initialize(this, getString(R.string.default_server_url))
+        // Opened from a pairing link (saubhagyasms://pair?server=…&key=…), e.g. tapped on the phone itself.
+        applyPairingIntent(intent)
 
         setContent {
             HttpSmsTheme {
@@ -74,12 +76,26 @@ class LoginActivity : AppCompatActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        applyPairingIntent(intent)
+    }
+
+    private fun applyPairingIntent(intent: Intent?) {
+        val data = intent?.dataString ?: return
+        if (viewModel.applyPairing(data)) {
+            Toast.makeText(this, "Pairing details filled in. Check your number and tap Connect phone.", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private val barcodeLauncher = registerForActivityResult(ScanContract()) { result ->
-        if (result.contents != null) {
-            viewModel.onApiKeyChange(result.contents)
-            Toast.makeText(this, "Scanned: ${result.contents}", Toast.LENGTH_LONG).show()
-        } else {
+        if (result.contents == null) {
             Toast.makeText(this, "Scan cancelled", Toast.LENGTH_SHORT).show()
+        } else if (viewModel.applyPairing(result.contents)) {
+            // Never echo the key: it is a secret.
+            Toast.makeText(this, "Pairing code scanned", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, "That QR code is not a Saubhagya SMS pairing code", Toast.LENGTH_LONG).show()
         }
     }
 

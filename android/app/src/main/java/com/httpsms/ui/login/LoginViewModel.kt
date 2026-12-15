@@ -10,8 +10,10 @@ import android.webkit.URLUtil
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.httpsms.BuildConfig
 import com.httpsms.Constants
 import com.httpsms.HttpSmsApiService
+import com.httpsms.PairingParser
 import com.httpsms.Settings
 import com.httpsms.SmsManagerService
 import com.httpsms.validators.PhoneNumberValidator
@@ -118,6 +120,17 @@ class LoginViewModel : ViewModel() {
         _uiState.value = _uiState.value.copy(phoneNumberSIM2 = value, phoneNumberSIM2Error = null)
     }
 
+    /** Fill in what a pairing QR or link carries. Returns false when it isn't a pairing code. */
+    fun applyPairing(contents: String?): Boolean {
+        val p = PairingParser.parse(contents) ?: return false
+        _uiState.value = _uiState.value.copy(
+            apiKey = p.apiKey ?: _uiState.value.apiKey,
+            serverUrl = p.serverUrl ?: _uiState.value.serverUrl,
+            serverUrlError = null,
+        )
+        return true
+    }
+
     fun onServerUrlChange(value: String) {
         _uiState.value = _uiState.value.copy(serverUrl = value, serverUrlError = null)
     }
@@ -163,7 +176,9 @@ class LoginViewModel : ViewModel() {
                 return@launch
             }
 
-            if (!URLUtil.isHttpsUrl(serverUrl)) {
+            // Debug builds may talk to a server on the development machine over plain http.
+            val localDev = BuildConfig.DEBUG && Regex("^http://(10\\.0\\.2\\.2|localhost|127\\.0\\.0\\.1)(:\\d+)?(/.*)?$").matches(serverUrl)
+            if (!URLUtil.isHttpsUrl(serverUrl) && !localDev) {
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     serverUrlError = "Server URL [$serverUrl] must be HTTPS"
