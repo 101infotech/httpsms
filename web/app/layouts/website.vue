@@ -44,7 +44,7 @@ async function goToSection(id: string) {
 </script>
 
 <template>
-  <v-app class="sg-site">
+  <v-app class="sg-site" theme="saubhagya">
     <header class="sg-site__header">
       <NuxtLink to="/" class="sg-brand" aria-label="Saubhagya SMS home">
         <span class="sg-brand__mark">

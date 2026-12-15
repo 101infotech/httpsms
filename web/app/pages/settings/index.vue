@@ -933,6 +933,13 @@ onMounted(async () => {
               />
             </div>
 
+            <!-- Appearance -->
+            <h5 class="text-headline-large mb-3 mt-6">Appearance</h5>
+            <p class="text-medium-emphasis">
+              Choose a light or dark dashboard, or follow your device setting.
+            </p>
+            <ThemeToggle class="mb-8" />
+
             <!-- API Key -->
             <h5 class="text-headline-large mb-3 mt-0">API Key</h5>
             <p class="text-medium-emphasis">

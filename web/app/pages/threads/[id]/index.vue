@@ -698,7 +698,7 @@ onBeforeUnmount(() => {
                   indeterminate
                   :size="20"
                   :width="3"
-                  color="white"
+                  color="on-primary"
                 />
                 <VIcon :icon="mdiSend" />
               </VBtn>

@@ -5,6 +5,7 @@ import {
   intervalToDuration,
 } from 'date-fns'
 import { Bar } from 'vue-chartjs'
+import { useTheme } from 'vuetify'
 import type { ChartData, ChartOptions } from 'chart.js'
 import type { EntitiesHeartbeat } from '~~/shared/types/api'
 
@@ -74,6 +75,14 @@ const dataTableItems = computed<HeartbeatTableItem[]>(() => {
   })
 })
 
+// Chart colours come from the active theme so the chart reads in dark mode.
+const vTheme = useTheme()
+const barColor = computed(() => vTheme.current.value.colors.primary)
+const axisColor = computed(() => vTheme.current.value.colors.muted)
+const gridColor = computed(() =>
+  vTheme.current.value.dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)',
+)
+
 const chartData = computed<ChartData<'bar'>>(() => {
   const data = heartbeats.value.map((heartbeat) => ({
     x: new Date(heartbeat.timestamp).toISOString(),
@@ -82,7 +91,7 @@ const chartData = computed<ChartData<'bar'>>(() => {
 
   if (!data.length) {
     return {
-      datasets: [{ data: [], backgroundColor: '#AB1F3D' }],
+      datasets: [{ data: [], backgroundColor: barColor.value }],
     } as unknown as ChartData<'bar'>
   }
 
@@ -99,7 +108,7 @@ const chartData = computed<ChartData<'bar'>>(() => {
   }
 
   return {
-    datasets: [{ data: newData, backgroundColor: '#AB1F3D' }],
+    datasets: [{ data: newData, backgroundColor: barColor.value }],
   } as unknown as ChartData<'bar'>
 })
 
@@ -128,7 +137,11 @@ const chartOptions = computed<ChartOptions<'bar'>>(() => {
       },
     },
     scales: {
-      x: { type: 'time' },
+      x: {
+        type: 'time',
+        ticks: { color: axisColor.value },
+        grid: { color: gridColor.value },
+      },
       y: { display: false },
     },
   } as ChartOptions<'bar'>

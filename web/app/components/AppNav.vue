@@ -299,6 +299,10 @@ async function logout() {
           >
             <VListItemTitle>Settings</VListItemTitle>
           </VListItem>
+          <div class="sg-nav__appearance">
+            <div class="sg-nav__appearance-label">Appearance</div>
+            <ThemeToggle />
+          </div>
           <VListItem :prepend-icon="mdiLogout" rounded="pill" @click="logout">
             <VListItemTitle>Log out</VListItemTitle>
           </VListItem>
@@ -411,7 +415,7 @@ async function logout() {
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 1.2px;
-  color: #a89d99;
+  color: var(--sg-faint);
   padding: 0 14px 6px;
 }
 
@@ -431,7 +435,7 @@ async function logout() {
     color 0.15s ease;
 
   .sg-nav__label {
-    color: #4a4245;
+    color: var(--sg-label);
   }
 
   &:hover {
@@ -521,6 +525,19 @@ async function logout() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.sg-nav__appearance {
+  padding: 8px 12px 10px;
+}
+
+.sg-nav__appearance-label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: var(--sg-muted);
+  margin-bottom: 8px;
 }
 
 .sg-tabbar {

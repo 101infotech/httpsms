@@ -129,6 +129,34 @@ export default defineNuxtConfig({
               info: '#2F6B8F',
             },
           },
+          // Night version of the same palette: warm charcoal instead of
+          // cream, and a lighter rose so the maroon brand colour stays
+          // readable on dark surfaces.
+          'saubhagya-dark': {
+            dark: true,
+            colors: {
+              background: '#141012',
+              surface: '#1F191C',
+              'surface-bright': '#2A2326',
+              'surface-light': '#2A2326',
+              'surface-variant': '#3A1F28',
+              'on-surface-variant': '#F5B8C7',
+              'on-background': '#F3ECEE',
+              'on-surface': '#F3ECEE',
+              primary: '#EF7A93',
+              'on-primary': '#2B0A13',
+              'primary-soft': '#3D1A24',
+              secondary: '#E8BD6A',
+              'on-secondary': '#2A1D05',
+              gold: '#4A3816',
+              'gold-soft': '#3A2E18',
+              muted: '#A89D99',
+              success: '#4CC38A',
+              warning: '#E6A940',
+              error: '#F07171',
+              info: '#72AEDB',
+            },
+          },
         },
       },
       defaults: {

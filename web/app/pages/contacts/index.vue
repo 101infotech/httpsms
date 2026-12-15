@@ -787,7 +787,7 @@ onBeforeUnmount(() => {
   margin-left: 6px;
   padding: 0 6px;
   border-radius: 999px;
-  background: rgb(31 26 28 / 8%);
+  background: color-mix(in srgb, var(--sg-ink) 8%, transparent);
   color: inherit;
   font-size: 11px;
   font-weight: 800;
@@ -795,6 +795,6 @@ onBeforeUnmount(() => {
 
 /* stylelint-disable-next-line selector-class-pattern -- shared BEM modifier from saubhagya.css */
 .sg-chip--on .sg-group-count {
-  background: rgb(255 255 255 / 22%);
+  background: color-mix(in srgb, var(--sg-on-ink) 22%, transparent);
 }
 </style>

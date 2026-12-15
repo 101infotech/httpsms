@@ -128,7 +128,7 @@ function startPoller() {
       background: transparent;
     }
     &::-webkit-scrollbar-thumb {
-      background: #e3d6d0;
+      background: var(--sg-scrollbar);
       border-radius: 8px;
     }
   }
