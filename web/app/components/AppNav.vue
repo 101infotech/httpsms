@@ -24,6 +24,8 @@ import {
   mdiCogOutline,
   mdiPencil,
   mdiPencilOutline,
+  mdiTextBoxMultiple,
+  mdiTextBoxMultipleOutline,
   mdiDockLeft,
   mdiLogout,
   mdiUnfoldMoreHorizontal,
@@ -74,6 +76,13 @@ const primary: NavItem[] = [
     icon: mdiSendOutline,
     activeIcon: mdiSend,
     match: ['bulk-messages'],
+  },
+  {
+    title: 'Templates',
+    to: '/message-templates',
+    icon: mdiTextBoxMultipleOutline,
+    activeIcon: mdiTextBoxMultiple,
+    match: ['message-templates'],
   },
   {
     title: 'Contacts',

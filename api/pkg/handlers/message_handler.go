@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/NdoleStudio/httpsms/pkg/repositories"
 	"github.com/google/uuid"
@@ -25,6 +26,10 @@ type MessageHandler struct {
 	billingService *services.BillingService
 	validator      *validators.MessageHandlerValidator
 	service        *services.MessageService
+	// templateService fills in template variables for personalized bulk sends.
+	templateService *services.TemplateService
+	// audienceService applies the bulk send guardrails.
+	audienceService *services.AudienceService
 }
 
 // NewMessageHandler creates a new MessageHandler
@@ -34,13 +39,17 @@ func NewMessageHandler(
 	validator *validators.MessageHandlerValidator,
 	billingService *services.BillingService,
 	service *services.MessageService,
+	templateService *services.TemplateService,
+	audienceService *services.AudienceService,
 ) (h *MessageHandler) {
 	return &MessageHandler{
-		logger:         logger.WithService(fmt.Sprintf("%T", h)),
-		tracer:         tracer,
-		validator:      validator,
-		billingService: billingService,
-		service:        service,
+		logger:          logger.WithService(fmt.Sprintf("%T", h)),
+		tracer:          tracer,
+		validator:       validator,
+		billingService:  billingService,
+		service:         service,
+		templateService: templateService,
+		audienceService: audienceService,
 	}
 }
 
@@ -139,12 +148,38 @@ func (h *MessageHandler) BulkSend(c fiber.Ctx) error {
 		return h.responseUnprocessableEntity(c, errors, "validation errors while sending messages")
 	}
 
+	requested := len(request.To)
+	if request.Guardrails {
+		allowed, ok, response := h.applyGuardrails(c, request)
+		if !ok {
+			return response
+		}
+		request.To = allowed
+		if len(request.To) == 0 {
+			return h.responseOK(c, fmt.Sprintf("0 out of %d messages processed: all recipients were left out by the send guardrails", requested), []any{})
+		}
+	}
+	if request.TemplateID != "" && request.RequestID != "" {
+		if err := h.audienceService.RecordCampaign(ctx, h.userIDFomContext(c), request.RequestID, uuid.MustParse(request.TemplateID)); err != nil {
+			if stacktrace.GetCode(err) == repositories.ErrCodeNotFound {
+				return h.responseUnprocessableEntity(c, map[string][]string{"template_id": {"The template does not exist."}}, "validation errors while sending messages")
+			}
+			ctxLogger.Error(stacktrace.Propagatef(err, "cannot record the template of campaign [%s]", request.RequestID))
+			return h.responseInternalServerError(c)
+		}
+	}
+
 	if msg := h.billingService.IsEntitledWithCount(ctx, h.userIDFomContext(c), uint(len(request.To))); msg != nil {
 		ctxLogger.Warn(stacktrace.NewErrorf("user with ID [%s] is not entitled to send [%d] messages", h.userIDFomContext(c), len(request.To)))
 		return h.responsePaymentRequired(c, *msg)
 	}
 
 	params := request.ToMessageSendParams(h.userIDFomContext(c), c.OriginalURL())
+	if request.Personalize {
+		if ok, response := h.personalize(c, request, params); !ok {
+			return response
+		}
+	}
 
 	// Hold the messages in batches of 15 so the phone sends them at the policy rate,
 	// even across server restarts. The batch worker releases each batch when it is due.
@@ -163,7 +198,65 @@ func (h *MessageHandler) BulkSend(c fiber.Ctx) error {
 	}
 
 	responses, count := h.service.SendBulkMessages(ctx, params)
+	if left := requested - len(request.To); left > 0 {
+		return h.responseOK(c, fmt.Sprintf("%d out of %d messages processed successfully; %d left out by the send guardrails", count, requested, left), responses)
+	}
 	return h.responseOK(c, fmt.Sprintf("%d out of %d messages processed successfully", count, len(responses)), responses)
+}
+
+// applyGuardrails returns the recipients the send guardrails let through. When
+// ok is false the error response has been written and response is what the handler must return.
+func (h *MessageHandler) applyGuardrails(c fiber.Ctx, request requests.MessageBulkSend) (allowed []string, ok bool, response error) {
+	ctx, span, ctxLogger := h.tracer.StartFromFiberCtxWithLogger(c, h.logger)
+	defer span.End()
+
+	params := services.AudienceCheckParams{Recipients: request.To, IgnoreCap: request.IgnoreCap, RequestID: request.RequestID}
+	if request.TemplateID != "" {
+		id := uuid.MustParse(request.TemplateID)
+		params.TemplateID = &id
+	}
+
+	userID := h.userIDFomContext(c)
+	result, err := h.audienceService.Check(ctx, userID, params)
+	if stacktrace.GetCode(err) == repositories.ErrCodeNotFound {
+		return nil, false, h.responseUnprocessableEntity(c, map[string][]string{"template_id": {"The template does not exist."}}, "validation errors while sending messages")
+	}
+	if err != nil {
+		ctxLogger.Error(stacktrace.Propagatef(err, "cannot apply send guardrails for user [%s]", userID))
+		return nil, false, h.responseInternalServerError(c)
+	}
+	return result.Recipients, true, nil
+}
+
+// personalize fills in each recipient's template variables. When ok is false
+// the error response has been written and response is what the handler must return.
+func (h *MessageHandler) personalize(c fiber.Ctx, request requests.MessageBulkSend, params []services.MessageSendParams) (ok bool, response error) {
+	ctx, span, ctxLogger := h.tracer.StartFromFiberCtxWithLogger(c, h.logger)
+	defer span.End()
+
+	var templateID *uuid.UUID
+	if request.TemplateID != "" {
+		id := uuid.MustParse(request.TemplateID)
+		templateID = &id
+	}
+
+	userID := h.userIDFomContext(c)
+	contents, err := h.templateService.Personalize(ctx, userID, request.Content, templateID, request.To)
+	if stacktrace.GetCode(err) == repositories.ErrCodeNotFound {
+		return false, h.responseUnprocessableEntity(c, map[string][]string{"template_id": {"The template does not exist."}}, "validation errors while sending messages")
+	}
+	if err != nil {
+		ctxLogger.Error(stacktrace.Propagatef(err, "cannot personalize bulk messages for user [%s]", userID))
+		return false, h.responseInternalServerError(c)
+	}
+
+	for index := range params {
+		if length := utf8.RuneCountInString(contents[index]); length > 1024 {
+			return false, h.responseUnprocessableEntity(c, map[string][]string{"content": {fmt.Sprintf("The message for [%s] is %d characters once filled in; the limit is 1024.", request.To[index], length)}}, "validation errors while sending messages")
+		}
+		params[index].Content = contents[index]
+	}
+	return true, nil
 }
 
 // GetOutstanding returns an entities.Message which is still to be sent by the mobile phone

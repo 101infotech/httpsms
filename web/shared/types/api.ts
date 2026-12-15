@@ -172,6 +172,55 @@ export interface EntitiesSegment {
   user_id: string;
 }
 
+export type EntitiesTemplateKind = "sales" | "news" | "customers";
+
+export type EntitiesTemplateLanguage = "ne" | "en";
+
+export interface EntitiesTemplate {
+  /** AddSignature appends the brand's signature on its own line when the template is used. */
+  add_signature: boolean;
+  /** @example "Saubhagya Construction" */
+  brand: string;
+  /** @example "Namaste {name|Hajur}, naksa pass ko lagi free consultation." */
+  content: string;
+  created_at: string;
+  id: string;
+  kind: EntitiesTemplateKind;
+  language: EntitiesTemplateLanguage;
+  /** @example "Naksa Pass offer" */
+  name: string;
+  updated_at: string;
+  user_id: string;
+}
+
+export interface EntitiesAudienceCheck {
+  /** AlreadyReceived counts contacts who already got this template. */
+  already_received: number;
+  /** CapDays is the marketing cap window that was applied, or 0 when it was skipped. */
+  cap_days: number;
+  /** OptedOut counts contacts who opted out of SMS. */
+  opted_out: number;
+  /** Recent counts contacts who got a bulk SMS within the cap window. */
+  recent: number;
+  /** Recipients are the numbers that may be sent to, in the order given. */
+  recipients: string[];
+  /** Stage counts contacts whose stage does not fit the template type. */
+  stage: number;
+  /** StageRule explains the stage rule of the template type. */
+  stage_rule: string;
+  /** Total is the number of distinct recipients checked. */
+  total: number;
+}
+
+export interface EntitiesBrandSignature {
+  /** @example "Saubhagya Construction" */
+  brand: string;
+  /** @example "- Saubhagya Construction, 01-5555555" */
+  signature: string;
+  updated_at: string;
+  user_id: string;
+}
+
 export interface EntitiesDiscord {
   /** @example "2022-06-05T14:26:02.302718+03:00" */
   created_at: string;
@@ -541,6 +590,16 @@ export interface RequestsMessageBulkSend {
    * @example "153554b5-ae44-44a0-8f4f-7bbac5657ad4"
    */
   request_id?: string;
+  /** Guardrails leaves out opted-out contacts, wrong-stage contacts, contacts who already got the template and contacts messaged in the last 7 days. */
+  guardrails?: boolean;
+  /** IgnoreCap keeps contacts who got a bulk SMS in the last 7 days when Guardrails is on. */
+  ignore_cap?: boolean;
+  /** Personalize fills in template variables such as {name|Hajur} for each recipient from their saved contact. */
+  personalize?: boolean;
+  /** SendAt schedules the first batch. */
+  send_at?: string;
+  /** TemplateID is the template the content came from. Its brand and language are used for {brand} and {area}. */
+  template_id?: string;
   /** @example ["+18005550100","+18005550100"] */
   to: string[];
 }

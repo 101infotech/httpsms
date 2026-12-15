@@ -129,3 +129,31 @@ Not in phase 2: last-marketing-SMS tracking (phase 5), segments on the send page
 - **Send page:** a Segments picker beside Contact groups. Contacts who opted out are left out of both segments and groups, and the recipient chip says how many.
 
 Not yet: typed-in numbers are not checked against opt-outs, and there is no 7-day cap or "already received" check — both are phase 5. Templates are phase 4.
+
+## 12. Phase 4 result (2026-12-16)
+
+**Templates** are reusable messages (`templates` table) with a name, brand, type, language, text and an "add the brand signature" switch. **Brand signatures** (`brand_signatures` table, one per brand) are added on their own line at the end of that brand's templates.
+
+- **Variables:** `{name}`, `{first_name}`, `{business}`, `{brand}`, `{interest}`, `{city}`, `{area}`, each with an optional fallback after `|`, e.g. `{first_name|Hajur}`. Names that are really phone numbers count as empty, and honorifics (Er., Dr., Mr.) are skipped for `{first_name}`. `{brand}` is the template's brand, or the contact's first brand; `{interest}` is the contact's first interest; `{city}` comes from the City column; `{area}` is "काठमाडौं उपत्यका" / "Kathmandu Valley" for valley contacts. Unknown names such as `{nmae}` are rejected when saving or sending.
+- **Types:** sales (leads who have not booked), news or event (any subscribed contact), customers (booked and customers). Stored now; phase 5 uses them to decide who a send may reach.
+- **SMS length:** plain text is 160 characters per part (153 when split); any Nepali or other Unicode character makes the whole message 70 per part (67 when split). The editor counts parts for a chosen sample contact; the send page shows the range across all recipients after names are filled in.
+- **API:** `GET/POST /v1/templates`, `GET/PUT/DELETE /v1/templates/{id}`, `GET/PUT /v1/templates/signatures`. At most 200 templates (900 characters of text each) and 20 signatures (120 characters). `POST /v1/messages/bulk-send` accepts `personalize: true` and an optional `template_id`; the server then fills in each recipient's variables from their saved contact (numbers without a contact get the fallbacks) and rejects any message longer than 1024 characters once filled in. Deleting an account deletes its templates and signatures.
+- **Web:** a Templates page (sidebar) with search and type/brand filters, cards with Edit / Make a copy / Delete and a "Use" button, and a Brand signatures section. The editor inserts variables at the cursor and previews the message for any contact. The Bulk send page has a Template picker (or `?template={id}`), shows the first recipient's personalized message, and blocks sending while the text has an unknown variable.
+
+Not yet: messages do not record which template they came from, so "already received this template" is phase 5. The CSV bulk upload does not use templates.
+
+## 13. Phase 5 result (2026-12-16)
+
+**Send guardrails** run on every send from the Bulk send page (compose). Each recipient is checked once, and the first reason that applies leaves them out:
+
+1. **Opted out** — the contact has an opt-out (including the 267 wrong numbers and anyone who replied STOP). Numbers typed by hand are checked too.
+2. **Stage rule of the template type** — *Sales* skips booked, customer and not interested; *Customers* reaches only booked contacts and customers; *News or event* and messages without a template have no stage rule. Numbers that are not saved contacts have no stage and pass this rule.
+3. **Already got this template** — any earlier campaign sent with the same template that is pending, scheduled, sending, sent or delivered (failed, expired and cancelled messages do not count, so a failed number can be tried again).
+4. **Messaged in the last 7 days** — any bulk SMS (compose or CSV upload, all brands, any request ID starting with `bulk-`) created in the last 7 days that is pending, scheduled, sending, sent or delivered. The campaign being sent does not count against itself, so its later chunks are not blocked. The sender can switch this rule off for one send ("Also send to people messaged in the last 7 days").
+
+- **Send screen:** shows e.g. *"1,240 match → 1,012 will receive (180 messaged in the last 7 days, 41 opted out, 7 wrong stage for this template)"*, with a chip per reason and the template type's rule. Only the allowed numbers are sent, and the confirm dialog and batch plan use that count. Sending waits until the check for the current recipients, template and switch has finished.
+- **API:** `POST /v1/audience/check` (`recipients` up to 20,000, optional `template_id`, `ignore_cap`) returns the allowed `recipients` and a count per reason. `POST /v1/messages/bulk-send` takes `guardrails: true` (and `ignore_cap`) to apply the same check on the server; the web app always sends it. Without `guardrails` the API behaves as before. A send with `template_id` records the campaign's template (`campaign_templates` table), which is what "already got this template" reads.
+- **STOP replies:** an incoming SMS whose whole text is a stop word opts the number out: `STOP`, `unsubscribe`, `band`/`banda`, `sms band`, `nagarne`/`na garne`, `nagarnu(s)`, `napathaunu(s)`, `बन्द`, `बन्द गर्नुहोस्`, `नगर्ने`, `नपठाउनुहोस्` and similar (case and punctuation ignored). Longer messages such as "stop by the site tomorrow" do not count. Every contact with the number gets `opted_out_at` and a reason like `replied "STOP"`; their stage is unchanged. A number that is not a contact is saved as one (named by its number) so later sends skip it. Opting back in is done by editing the contact.
+- **Database:** new `campaign_templates` table and a partial index `idx_messages_bulk_contact` on `messages (user_id, contact, created_at)` for bulk messages, both created at startup.
+
+Not covered: the CSV bulk upload does not apply the guardrails (its rows are sent as given, but they do count toward the 7-day cap). Campaigns sent before this phase have no recorded template, so "already got this template" starts from now; the 7-day cap does use past bulk messages.

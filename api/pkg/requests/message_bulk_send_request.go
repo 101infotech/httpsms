@@ -30,6 +30,19 @@ type MessageBulkSend struct {
 	// SendAt schedules the first batch. When it is empty or in the past the messages start sending right away.
 	// Batches of 15 then follow at the phone's send rate.
 	SendAt *time.Time `json:"send_at" example:"2026-12-19T09:00:00+05:45" validate:"optional"`
+
+	// Personalize fills in template variables such as {name|Hajur} for each recipient from their saved contact.
+	Personalize bool `json:"personalize" example:"false" validate:"optional"`
+
+	// TemplateID is the template the content came from. Its brand and language are used for {brand} and {area}.
+	TemplateID string `json:"template_id" example:"32343a19-da5e-4b1b-a767-3298a73703cb" validate:"optional"`
+
+	// Guardrails leaves out opted-out contacts, contacts whose stage does not fit the template type,
+	// contacts who already got the template, and contacts who got a bulk SMS in the last 7 days.
+	Guardrails bool `json:"guardrails" example:"true" validate:"optional"`
+
+	// IgnoreCap keeps contacts who got a bulk SMS in the last 7 days when Guardrails is on.
+	IgnoreCap bool `json:"ignore_cap" example:"false" validate:"optional"`
 }
 
 // Sanitize sets defaults to MessageReceive
@@ -49,6 +62,7 @@ func (input *MessageBulkSend) Sanitize() MessageBulkSend {
 	input.Attachments = attachments
 	input.To = to
 	input.From = input.sanitizeAddress(input.From)
+	input.TemplateID = strings.TrimSpace(input.TemplateID)
 	return *input
 }
 

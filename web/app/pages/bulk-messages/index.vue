@@ -10,11 +10,14 @@ import {
   mdiOpenInNew,
   mdiRefresh,
   mdiSendCheck,
+  mdiShieldCheckOutline,
+  mdiTextBoxMultipleOutline,
   mdiTextBoxOutline,
 } from '@mdi/js'
 import { parsePhoneNumberFromString } from 'libphonenumber-js'
 import type { CountryCode } from 'libphonenumber-js'
 import type {
+  EntitiesAudienceCheck,
   EntitiesBulkMessage,
   EntitiesContact,
   EntitiesPhone,
@@ -29,6 +32,21 @@ import {
   formatDuration,
 } from '~/utils/campaign'
 import capitalize from '~/utils/capitalize'
+import { useTemplatesStore } from '~/stores/templates'
+import {
+  audienceReasons,
+  audienceSummary,
+  mergeAudienceChecks,
+} from '~/utils/audience-check'
+import {
+  composeTemplate,
+  hasTemplateVariables,
+  renderTemplate,
+  smsLength,
+  templateDataFor,
+  templateKindTitle,
+  unknownTemplateVariables,
+} from '~/utils/sms-template'
 
 definePageMeta({
   middleware: ['auth'],
@@ -39,6 +57,8 @@ useHead({
 })
 
 const BULK_SEND_CHUNK_SIZE = 1000
+// The guardrail check accepts up to 20,000 numbers per request.
+const AUDIENCE_CHECK_CHUNK_SIZE = 20000
 const CAMPAIGN_PAGE_SIZE = 20
 
 const { mdAndUp } = useVDisplay()
@@ -46,6 +66,8 @@ const authStore = useAuthStore()
 const notificationsStore = useNotificationsStore()
 const phonesStore = usePhonesStore()
 const contactsStore = useContactsStore()
+const templatesStore = useTemplatesStore()
+const route = useRoute()
 const { formatTimestamp } = useFilters()
 const { useApi } = useApiComposable()
 
@@ -69,7 +91,11 @@ const selectedSegments = ref<string[]>([])
 const optedOutSkipped = ref(0)
 const typedNumbers = ref('')
 const composeContent = ref('')
+const selectedTemplateId = ref<string | null>(null)
 const groupPhoneNumbers = ref<string[]>([])
+// Saved contacts of the group and segment recipients, by phone number, used
+// to preview personalized messages. The server fills them in when sending.
+const recipientContacts = ref(new Map<string, EntitiesContact>())
 const resolvingGroups = ref(false)
 const sendingCompose = ref(false)
 const sendProgress = ref(0)
@@ -77,6 +103,16 @@ const confirmSendDialog = ref(false)
 const lastRequestId = ref('')
 
 let resolveGroupsGeneration = 0
+
+// Send guardrails: the server says who may get this message and why others
+// are left out (opted out, wrong stage, already got the template, messaged
+// in the last 7 days). Sending uses the allowed list.
+const audienceCheck = ref<EntitiesAudienceCheck | null>(null)
+const audienceCheckKey = ref('')
+const checkingAudience = ref(false)
+const ignoreCap = ref(false)
+let audienceGeneration = 0
+let audienceTimer: ReturnType<typeof setTimeout> | undefined
 
 const resendOpenCount = computed(() =>
   resendCampaign.value ? campaignFailedCount(resendCampaign.value) : 0,
@@ -145,31 +181,78 @@ const recipients = computed(() => {
   return { valid, invalid }
 })
 
-const smsInfo = computed(() => {
-  const text = composeContent.value
-  const gsm7 = [...text].every(
-    (character) =>
-      GSM7_BASIC_CHARACTERS.has(character) ||
-      GSM7_EXTENSION_CHARACTERS.has(character),
-  )
-  const length = gsm7
-    ? [...text].reduce(
-        (total, character) =>
-          total + (GSM7_EXTENSION_CHARACTERS.has(character) ? 2 : 1),
-        0,
-      )
-    : text.length
-  const singlePartLimit = gsm7 ? 160 : 70
-  const multipartLimit = gsm7 ? 153 : 67
-  const parts =
-    length === 0
-      ? 0
-      : length <= singlePartLimit
-        ? 1
-        : Math.ceil(length / multipartLimit)
+const selectedTemplate = computed(
+  () =>
+    templatesStore.templates.find(
+      (template) => template.id === selectedTemplateId.value,
+    ) ?? null,
+)
 
-  return { length, parts, encoding: gsm7 ? 'GSM-7' : 'UCS-2' }
+const templateItems = computed(() =>
+  templatesStore.templates.map((template) => ({
+    title: template.name,
+    value: template.id,
+    props: {
+      subtitle: [templateKindTitle(template.kind), template.brand]
+        .filter(Boolean)
+        .join(' · '),
+    },
+  })),
+)
+
+const personalized = computed(() => hasTemplateVariables(composeContent.value))
+const unknownVariables = computed(() =>
+  unknownTemplateVariables(composeContent.value),
+)
+
+function renderFor(number: string | undefined): string {
+  return renderTemplate(
+    composeContent.value,
+    templateDataFor(
+      number ? recipientContacts.value.get(number) : null,
+      selectedTemplate.value?.brand ?? '',
+      selectedTemplate.value?.language ?? 'ne',
+    ),
+  )
+}
+
+// The first recipient's message, as they will get it.
+const previewNumber = computed(() => recipients.value.valid[0])
+const previewText = computed(() => renderFor(previewNumber.value))
+const previewName = computed(() => {
+  const contact = previewNumber.value
+    ? recipientContacts.value.get(previewNumber.value)
+    : undefined
+  return contact?.name || previewNumber.value || ''
 })
+
+const smsInfo = computed(() =>
+  smsLength(personalized.value ? previewText.value : composeContent.value),
+)
+
+// With variables, names change the length, so count parts for everyone.
+const partsRange = computed(() => {
+  if (!personalized.value || recipients.value.valid.length === 0) return null
+  let min = Infinity
+  let max = 0
+  let longer = 0
+  for (const number of recipients.value.valid) {
+    const parts = smsLength(renderFor(number)).parts
+    min = Math.min(min, parts)
+    if (parts > max) {
+      max = parts
+    }
+    if (parts > smsInfo.value.parts) longer++
+  }
+  return { min, max, longer }
+})
+
+function applyTemplate(id: string | null) {
+  selectedTemplateId.value = id
+  const template = selectedTemplate.value
+  if (!template) return
+  composeContent.value = composeTemplate(template, templatesStore.signatures)
+}
 
 // Scheduling: send later at a chosen local date and time (up to 30 days ahead).
 const MAX_SCHEDULE_DAYS = 30
@@ -223,16 +306,13 @@ const canSend = computed(
     composeFrom.value !== '' &&
     recipients.value.valid.length > 0 &&
     composeContent.value.trim().length > 0 &&
+    unknownVariables.value.length === 0 &&
+    audienceReady.value &&
+    sendCount.value > 0 &&
     !sendingCompose.value &&
     !resolvingGroups.value &&
     !scheduleError.value,
 )
-
-// GSM-7 basic and extension character sets used to estimate SMS segments.
-const GSM7_BASIC_CHARACTERS = new Set(
-  '@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà',
-)
-const GSM7_EXTENSION_CHARACTERS = new Set('^{}\\[~]|€')
 
 function splitTypedNumbers(value: string): string[] {
   return value
@@ -279,6 +359,7 @@ async function resolveGroupRecipients() {
 
   if (sources.length === 0) {
     groupPhoneNumbers.value = []
+    recipientContacts.value = new Map()
     optedOutSkipped.value = 0
     resolvingGroups.value = false
     return
@@ -286,6 +367,7 @@ async function resolveGroupRecipients() {
 
   resolvingGroups.value = true
   const numbers = new Set<string>()
+  const contacts = new Map<string, EntitiesContact>()
   const optedOut = new Set<string>()
 
   try {
@@ -311,6 +393,7 @@ async function resolveGroupRecipients() {
           }
           for (const number of contact.phone_numbers ?? []) {
             numbers.add(number)
+            contacts.set(number, contact)
           }
         }
         if (page.length < 100) break
@@ -319,11 +402,13 @@ async function resolveGroupRecipients() {
     }
     if (generation === resolveGroupsGeneration) {
       groupPhoneNumbers.value = [...numbers]
+      recipientContacts.value = contacts
       optedOutSkipped.value = optedOut.size
     }
   } catch (error: unknown) {
     if (generation === resolveGroupsGeneration) {
       groupPhoneNumbers.value = []
+      recipientContacts.value = new Map()
       optedOutSkipped.value = 0
       notificationsStore.addNotification({
         message: getApiErrorMessage(
@@ -348,11 +433,107 @@ watch(
   { deep: true },
 )
 
+function currentAudienceKey(): string {
+  return JSON.stringify([
+    recipients.value.valid,
+    selectedTemplateId.value,
+    ignoreCap.value,
+  ])
+}
+
+const audienceReady = computed(
+  () =>
+    audienceCheck.value !== null &&
+    !checkingAudience.value &&
+    audienceCheckKey.value === currentAudienceKey(),
+)
+
+const sendCount = computed(() =>
+  audienceReady.value
+    ? (audienceCheck.value?.recipients.length ?? 0)
+    : recipients.value.valid.length,
+)
+
+const audienceText = computed(() =>
+  audienceCheck.value
+    ? audienceSummary(audienceCheck.value, optedOutSkipped.value)
+    : '',
+)
+
+const leftOutReasons = computed(() =>
+  audienceCheck.value
+    ? audienceReasons(audienceCheck.value, optedOutSkipped.value)
+    : [],
+)
+
+async function runAudienceCheck() {
+  const key = currentAudienceKey()
+  const numbers = [...recipients.value.valid]
+  const generation = ++audienceGeneration
+  if (numbers.length === 0) {
+    audienceCheck.value = null
+    audienceCheckKey.value = key
+    checkingAudience.value = false
+    return
+  }
+
+  checkingAudience.value = true
+  try {
+    const api = useApi()
+    const checks: EntitiesAudienceCheck[] = []
+    for (
+      let index = 0;
+      index < numbers.length;
+      index += AUDIENCE_CHECK_CHUNK_SIZE
+    ) {
+      const response = await api<{ data: EntitiesAudienceCheck }>(
+        '/v1/audience/check',
+        {
+          method: 'POST',
+          body: {
+            recipients: numbers.slice(index, index + AUDIENCE_CHECK_CHUNK_SIZE),
+            template_id: selectedTemplateId.value ?? undefined,
+            ignore_cap: ignoreCap.value,
+          },
+        },
+      )
+      checks.push(response.data)
+    }
+    if (generation === audienceGeneration) {
+      audienceCheck.value = mergeAudienceChecks(checks)
+      audienceCheckKey.value = key
+    }
+  } catch (error: unknown) {
+    if (generation === audienceGeneration) {
+      audienceCheck.value = null
+      audienceCheckKey.value = ''
+      notificationsStore.addNotification({
+        message: getApiErrorMessage(
+          error,
+          'Error while checking who can get this message',
+        ),
+        type: 'error',
+      })
+    }
+  } finally {
+    if (generation === audienceGeneration) checkingAudience.value = false
+  }
+}
+
+watch(
+  () => currentAudienceKey(),
+  () => {
+    if (audienceTimer) clearTimeout(audienceTimer)
+    audienceTimer = setTimeout(() => void runAudienceCheck(), 400)
+  },
+)
+
+onBeforeUnmount(() => {
+  if (audienceTimer) clearTimeout(audienceTimer)
+})
+
 const batchPlan = computed(() =>
-  bulkBatchPlan(
-    recipients.value.valid.length,
-    selectedPhone.value?.messages_per_minute,
-  ),
+  bulkBatchPlan(sendCount.value, selectedPhone.value?.messages_per_minute),
 )
 
 const batchSummary = computed(() => {
@@ -371,7 +552,8 @@ function openConfirmSend() {
 }
 
 async function sendCompose() {
-  const recipientsToSend = [...recipients.value.valid]
+  if (!audienceReady.value || !audienceCheck.value) return
+  const recipientsToSend = [...audienceCheck.value.recipients]
   if (
     !composeFrom.value ||
     recipientsToSend.length === 0 ||
@@ -408,6 +590,10 @@ async function sendCompose() {
             content: composeContent.value,
             request_id: requestId,
             send_at: scheduledDate.value?.toISOString(),
+            personalize: personalized.value || undefined,
+            guardrails: true,
+            ignore_cap: ignoreCap.value || undefined,
+            template_id: selectedTemplateId.value ?? undefined,
           },
         },
       )
@@ -627,7 +813,10 @@ onMounted(async () => {
     phonesStore.loadPhones(),
     contactsStore.loadGroups(),
     contactsStore.loadSegments(),
+    templatesStore.loadTemplates(),
   ])
+  const requested = route.query.template
+  if (typeof requested === 'string') applyTemplate(requested)
   loading.value = false
   await fetchCampaigns(true)
 })
@@ -806,6 +995,63 @@ onMounted(async () => {
                       </span>
                     </div>
 
+                    <VSheet
+                      v-if="recipients.valid.length"
+                      rounded="lg"
+                      class="sg-audience pa-3 mt-3"
+                    >
+                      <div class="d-flex align-center ga-2">
+                        <VIcon
+                          :icon="mdiShieldCheckOutline"
+                          size="small"
+                          color="primary"
+                        />
+                        <span v-if="audienceCheck" class="text-body-2">
+                          {{ audienceText }}
+                        </span>
+                        <span v-else class="text-body-2 text-medium-emphasis">
+                          Checking who can get this message…
+                        </span>
+                        <VSpacer />
+                        <VProgressCircular
+                          v-if="checkingAudience"
+                          indeterminate
+                          size="18"
+                          width="2"
+                          color="primary"
+                        />
+                      </div>
+                      <div
+                        v-if="leftOutReasons.length"
+                        class="d-flex flex-wrap ga-2 mt-2"
+                      >
+                        <VChip
+                          v-for="reason in leftOutReasons"
+                          :key="reason.key"
+                          size="small"
+                          variant="tonal"
+                        >
+                          {{ reason.count.toLocaleString() }}
+                          {{ reason.label }}
+                        </VChip>
+                      </div>
+                      <p
+                        v-if="audienceCheck?.stage_rule"
+                        class="text-caption text-medium-emphasis mt-2 mb-0"
+                      >
+                        {{ audienceCheck.stage_rule }}
+                      </p>
+                      <VSwitch
+                        v-model="ignoreCap"
+                        color="warning"
+                        density="compact"
+                        hide-details
+                        inset
+                        class="mt-1"
+                        label="Also send to people messaged in the last 7 days"
+                      />
+                    </VSheet>
+
                     <div
                       v-if="batchSummary"
                       class="d-flex align-center ga-1 mt-2 text-caption text-medium-emphasis"
@@ -838,6 +1084,31 @@ onMounted(async () => {
                       </VExpansionPanel>
                     </VExpansionPanels>
 
+                    <div class="d-flex flex-wrap align-center ga-2 mt-4">
+                      <VAutocomplete
+                        :model-value="selectedTemplateId"
+                        :items="templateItems"
+                        label="Template"
+                        placeholder="Write a new message"
+                        persistent-placeholder
+                        color="primary"
+                        variant="outlined"
+                        density="comfortable"
+                        :prepend-inner-icon="mdiTextBoxMultipleOutline"
+                        clearable
+                        hide-details
+                        class="flex-grow-1"
+                        @update:model-value="applyTemplate"
+                      />
+                      <VBtn
+                        variant="text"
+                        color="primary"
+                        to="/message-templates"
+                      >
+                        Manage templates
+                      </VBtn>
+                    </div>
+
                     <VTextarea
                       v-model="composeContent"
                       label="Message"
@@ -853,13 +1124,57 @@ onMounted(async () => {
                     <div
                       class="d-flex flex-wrap justify-space-between ga-2 mt-1 text-caption text-medium-emphasis"
                     >
-                      <span>{{ smsInfo.length }} characters</span>
+                      <span
+                        >{{ smsInfo.length }} characters<template
+                          v-if="personalized && previewNumber"
+                        >
+                          for the first recipient</template
+                        ></span
+                      >
                       <span>
-                        {{ smsInfo.parts }} SMS
-                        {{ smsInfo.parts === 1 ? 'part' : 'parts' }} ·
-                        {{ smsInfo.encoding }}
+                        <template
+                          v-if="partsRange && partsRange.min !== partsRange.max"
+                        >
+                          {{ partsRange.min }}–{{ partsRange.max }} SMS parts
+                          ({{ partsRange.longer.toLocaleString() }} longer than
+                          the preview)
+                        </template>
+                        <template v-else>
+                          {{ smsInfo.parts }} SMS
+                          {{ smsInfo.parts === 1 ? 'part' : 'parts' }}
+                        </template>
+                        ·
+                        {{
+                          smsInfo.encoding === 'UCS-2'
+                            ? 'Nepali/Unicode, 70 per part'
+                            : 'Plain text, 160 per part'
+                        }}
                       </span>
                     </div>
+                    <VAlert
+                      v-if="unknownVariables.length"
+                      type="warning"
+                      variant="tonal"
+                      density="compact"
+                      class="mt-3"
+                    >
+                      Unknown variable {{ '{'
+                      }}{{ unknownVariables.join('}, {') }}{{ '}' }}. Use name,
+                      first_name, business, brand, interest, city or area.
+                    </VAlert>
+                    <VSheet
+                      v-if="personalized && previewNumber"
+                      rounded="lg"
+                      class="sg-compose-preview pa-3 mt-3"
+                    >
+                      <div class="text-caption text-medium-emphasis mb-1">
+                        Preview for {{ previewName }} · each recipient gets
+                        their own name and details
+                      </div>
+                      <div class="sg-compose-bubble text-body-2">
+                        {{ previewText }}
+                      </div>
+                    </VSheet>
 
                     <div class="d-flex flex-wrap align-center ga-4 mt-4">
                       <VSwitch
@@ -1148,7 +1463,7 @@ onMounted(async () => {
         }}</VCardTitle>
         <VCardText class="text-medium-emphasis">
           Send to
-          <strong>{{ recipients.valid.length }} recipients</strong>
+          <strong>{{ sendCount.toLocaleString() }} recipients</strong>
           from
           <strong>{{ fromLabel }}</strong><template v-if="scheduledDate">
             starting
@@ -1158,6 +1473,9 @@ onMounted(async () => {
           {{ BULK_BATCH_SIZE }}, taking about
           <strong>{{ formatDuration(batchPlan.durationMinutes) }}</strong>.
           Batches keep going even if the server restarts.
+          <template v-if="personalized">
+            Each message is filled in with the recipient's own details.
+          </template>
         </VCardText>
         <VCardActions class="pb-4">
           <VBtn
@@ -1256,6 +1574,22 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.sg-audience {
+  background: color-mix(in srgb, var(--sg-ink) 5%, transparent);
+}
+
+.sg-compose-preview {
+  background: color-mix(in srgb, var(--sg-ink) 5%, transparent);
+}
+
+.sg-compose-bubble {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: 16px 16px 16px 4px;
+  padding: 10px 14px;
+  background: color-mix(in srgb, var(--sg-ink) 8%, transparent);
+}
+
 .campaign-card {
   transition: box-shadow 0.15s ease;
 }

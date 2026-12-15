@@ -454,6 +454,19 @@ ALTER TABLE discords ADD CONSTRAINT IF NOT EXISTS uni_discords_server_id CHECK (
 		container.logger.Fatal(stacktrace.Propagatef(err, "cannot migrate %T", &entities.PhoneAPIKey{}))
 	}
 
+	if err = db.AutoMigrate(&entities.CampaignTemplate{}); err != nil {
+		container.logger.Fatal(stacktrace.Propagatef(err, "cannot migrate %T", &entities.CampaignTemplate{}))
+	}
+
+	// Speeds up the send guardrails' "who got a bulk SMS recently" lookup.
+	if err = db.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_bulk_contact ON messages (user_id, contact, created_at) WHERE request_id LIKE 'bulk-%'`).Error; err != nil {
+		container.logger.Fatal(stacktrace.Propagatef(err, "cannot create index idx_messages_bulk_contact"))
+	}
+
+	if err = db.AutoMigrate(&entities.Template{}, &entities.BrandSignature{}); err != nil {
+		container.logger.Fatal(stacktrace.Propagatef(err, "cannot migrate %T", &entities.Template{}))
+	}
+
 	if err = db.AutoMigrate(&entities.Segment{}); err != nil {
 		container.logger.Fatal(stacktrace.Propagatef(err, "cannot migrate %T", &entities.Segment{}))
 	}
@@ -856,6 +869,53 @@ func (container *Container) SegmentHandler() (h *handlers.SegmentHandler) {
 		container.Tracer(),
 		validators.NewSegmentHandlerValidator(container.Logger(), container.Tracer()),
 		container.SegmentService(),
+	)
+}
+
+// TemplateRepository creates a new instance of repositories.TemplateRepository
+func (container *Container) TemplateRepository() repositories.TemplateRepository {
+	container.logger.Debug("creating GORM repositories.TemplateRepository")
+	return repositories.NewGormTemplateRepository(container.Logger(), container.Tracer(), container.DB())
+}
+
+// TemplateService creates a new instance of services.TemplateService
+func (container *Container) TemplateService() (service *services.TemplateService) {
+	container.logger.Debug(fmt.Sprintf("creating %T", service))
+	return services.NewTemplateService(
+		container.Logger(),
+		container.Tracer(),
+		container.TemplateRepository(),
+		container.ContactService(),
+	)
+}
+
+// TemplateHandler creates a new instance of handlers.TemplateHandler
+func (container *Container) TemplateHandler() (h *handlers.TemplateHandler) {
+	container.logger.Debug(fmt.Sprintf("creating %T", h))
+	return handlers.NewTemplateHandler(
+		container.Logger(),
+		container.Tracer(),
+		validators.NewTemplateHandlerValidator(container.Logger(), container.Tracer()),
+		container.TemplateService(),
+		container.AudienceService(),
+	)
+}
+
+// AudienceRepository creates a new instance of repositories.AudienceRepository
+func (container *Container) AudienceRepository() repositories.AudienceRepository {
+	container.logger.Debug("creating GORM repositories.AudienceRepository")
+	return repositories.NewGormAudienceRepository(container.Logger(), container.Tracer(), container.DB())
+}
+
+// AudienceService creates a new instance of services.AudienceService
+func (container *Container) AudienceService() (service *services.AudienceService) {
+	container.logger.Debug(fmt.Sprintf("creating %T", service))
+	return services.NewAudienceService(
+		container.Logger(),
+		container.Tracer(),
+		container.AudienceRepository(),
+		container.TemplateRepository(),
+		container.ContactService(),
 	)
 }
 
@@ -1330,6 +1390,8 @@ func (container *Container) MessageHandler() (handler *handlers.MessageHandler) 
 		container.MessageHandlerValidator(),
 		container.BillingService(),
 		container.MessageService(),
+		container.TemplateService(),
+		container.AudienceService(),
 	)
 }
 
@@ -1541,6 +1603,36 @@ func (container *Container) RegisterContactListeners() {
 		container.SegmentService(),
 	)
 	for event, handler := range segmentRoutes {
+		container.EventDispatcher().Subscribe(event, handler)
+	}
+
+	// And a deleted user's templates and brand signatures.
+	_, templateRoutes := listeners.NewContactListener(
+		container.Logger(),
+		container.Tracer(),
+		container.TemplateService(),
+	)
+	for event, handler := range templateRoutes {
+		container.EventDispatcher().Subscribe(event, handler)
+	}
+
+	// And a deleted user's campaign template records.
+	_, audienceRoutes := listeners.NewContactListener(
+		container.Logger(),
+		container.Tracer(),
+		container.AudienceService(),
+	)
+	for event, handler := range audienceRoutes {
+		container.EventDispatcher().Subscribe(event, handler)
+	}
+
+	// Replies such as STOP, बन्द or nagarne opt the sender out of bulk SMS.
+	_, optOutRoutes := listeners.NewOptOutListener(
+		container.Logger(),
+		container.Tracer(),
+		container.ContactService(),
+	)
+	for event, handler := range optOutRoutes {
 		container.EventDispatcher().Subscribe(event, handler)
 	}
 }
@@ -1840,6 +1932,7 @@ func (container *Container) RegisterContactRoutes() {
 	container.logger.Debug(fmt.Sprintf("registering %T routes", &handlers.ContactHandler{}))
 	container.ContactHandler().RegisterRoutes(container.App(), container.AuthenticatedMiddleware())
 	container.SegmentHandler().RegisterRoutes(container.App(), container.AuthenticatedMiddleware())
+	container.TemplateHandler().RegisterRoutes(container.App(), container.AuthenticatedMiddleware())
 }
 
 // RegisterHeartbeatRoutes registers routes for the /heartbeats prefix

@@ -22,6 +22,63 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
+        "/audience/check": {
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Returns the recipients a bulk send may reach and how many are left out: opted out, wrong stage for the template type, already got the template, or got a bulk SMS in the last 7 days.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Templates"
+                ],
+                "summary": "Check bulk recipients",
+                "parameters": [
+                    {
+                        "description": "Recipients to check",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/requests.AudienceCheck"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/responses.AudienceCheckResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/responses.UnprocessableEntity"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            }
+        },
         "/billing/usage": {
             "get": {
                 "security": [
@@ -3994,6 +4051,372 @@ const docTemplate = `{
                 }
             }
         },
+        "/templates": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Returns the user's message templates ordered by name.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Templates"
+                ],
+                "summary": "List templates",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/responses.TemplatesResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Saves a message template. The text may use {name}, {first_name}, {business}, {brand}, {interest}, {city} and {area}, each with an optional fallback such as {name|Hajur}.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Templates"
+                ],
+                "summary": "Create a template",
+                "parameters": [
+                    {
+                        "description": "Template to create",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/requests.TemplateStore"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/responses.TemplateResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/responses.UnprocessableEntity"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            }
+        },
+        "/templates/signatures": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Returns the line added at the end of each brand's templates.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Templates"
+                ],
+                "summary": "List brand signatures",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/responses.BrandSignaturesResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Replaces all brand signatures. A brand left out, or with an empty signature, no longer has one.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Templates"
+                ],
+                "summary": "Save brand signatures",
+                "parameters": [
+                    {
+                        "description": "All brand signatures",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/requests.BrandSignaturesStore"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/responses.BrandSignaturesResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/responses.UnprocessableEntity"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            }
+        },
+        "/templates/{templateID}": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Returns a message template.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Templates"
+                ],
+                "summary": "Get a template",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "ID of the template",
+                        "name": "templateID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/responses.TemplateResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/responses.NotFound"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/responses.UnprocessableEntity"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Changes a message template.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Templates"
+                ],
+                "summary": "Update a template",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "ID of the template",
+                        "name": "templateID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "New template values",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/requests.TemplateStore"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/responses.TemplateResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/responses.NotFound"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/responses.UnprocessableEntity"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Deletes a message template. Messages already sent are kept.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Templates"
+                ],
+                "summary": "Delete a template",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "ID of the template",
+                        "name": "templateID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content",
+                        "schema": {
+                            "$ref": "#/definitions/responses.NoContent"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/responses.Unauthorized"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/responses.NotFound"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/responses.UnprocessableEntity"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/responses.InternalServerError"
+                        }
+                    }
+                }
+            }
+        },
         "/users/me": {
             "get": {
                 "security": [
@@ -4609,6 +5032,63 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "entities.AudienceCheck": {
+            "type": "object",
+            "required": [
+                "already_received",
+                "cap_days",
+                "opted_out",
+                "recent",
+                "recipients",
+                "stage",
+                "stage_rule",
+                "total"
+            ],
+            "properties": {
+                "already_received": {
+                    "type": "integer",
+                    "example": 12
+                },
+                "cap_days": {
+                    "description": "CapDays is the marketing cap window that was applied, or 0 when it was skipped.",
+                    "type": "integer",
+                    "example": 7
+                },
+                "opted_out": {
+                    "description": "OptedOut, Stage, AlreadyReceived and Recent count the numbers left out for each reason. Each number counts once, under the first reason that applies.",
+                    "type": "integer",
+                    "example": 41
+                },
+                "recent": {
+                    "type": "integer",
+                    "example": 180
+                },
+                "recipients": {
+                    "description": "Recipients are the numbers that may be sent to, in the order given.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "+9779841000001"
+                    ]
+                },
+                "stage": {
+                    "type": "integer",
+                    "example": 7
+                },
+                "stage_rule": {
+                    "description": "StageRule explains the stage rule of the template type, or is empty when none applies.",
+                    "type": "string",
+                    "example": "Sales templates skip booked, customer and not interested contacts."
+                },
+                "total": {
+                    "description": "Total is the number of distinct recipients checked.",
+                    "type": "integer",
+                    "example": 1240
+                }
+            }
+        },
         "entities.BillingUsage": {
             "type": "object",
             "required": [
@@ -4654,6 +5134,33 @@ const docTemplate = `{
                 "updated_at": {
                     "type": "string",
                     "example": "2022-06-05T14:26:10.303278+03:00"
+                },
+                "user_id": {
+                    "type": "string",
+                    "example": "WB7DRDWrJZRGbYrv2CKGkqbzvqdC"
+                }
+            }
+        },
+        "entities.BrandSignature": {
+            "type": "object",
+            "required": [
+                "brand",
+                "signature",
+                "updated_at",
+                "user_id"
+            ],
+            "properties": {
+                "brand": {
+                    "type": "string",
+                    "example": "Saubhagya Construction"
+                },
+                "signature": {
+                    "type": "string",
+                    "example": "- Saubhagya Construction, 01-5555555"
+                },
+                "updated_at": {
+                    "type": "string",
+                    "example": "2022-06-05T14:26:02.302718+03:00"
                 },
                 "user_id": {
                     "type": "string",
@@ -5656,6 +6163,96 @@ const docTemplate = `{
                 "SubscriptionName20KYearly"
             ]
         },
+        "entities.Template": {
+            "type": "object",
+            "required": [
+                "add_signature",
+                "brand",
+                "content",
+                "created_at",
+                "id",
+                "kind",
+                "language",
+                "name",
+                "updated_at",
+                "user_id"
+            ],
+            "properties": {
+                "add_signature": {
+                    "description": "AddSignature appends the brand's signature on its own line when the template is used.",
+                    "type": "boolean",
+                    "example": true
+                },
+                "brand": {
+                    "type": "string",
+                    "example": "Saubhagya Construction"
+                },
+                "content": {
+                    "type": "string",
+                    "example": "Namaste {name|Hajur}, naksa pass ko lagi free consultation."
+                },
+                "created_at": {
+                    "type": "string",
+                    "example": "2022-06-05T14:26:02.302718+03:00"
+                },
+                "id": {
+                    "type": "string",
+                    "example": "32343a19-da5e-4b1b-a767-3298a73703cb"
+                },
+                "kind": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/entities.TemplateKind"
+                        }
+                    ],
+                    "example": "sales"
+                },
+                "language": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/entities.TemplateLanguage"
+                        }
+                    ],
+                    "example": "ne"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "Naksa Pass offer"
+                },
+                "updated_at": {
+                    "type": "string",
+                    "example": "2022-06-05T14:26:02.302718+03:00"
+                },
+                "user_id": {
+                    "type": "string",
+                    "example": "WB7DRDWrJZRGbYrv2CKGkqbzvqdC"
+                }
+            }
+        },
+        "entities.TemplateKind": {
+            "type": "string",
+            "enum": [
+                "sales",
+                "news",
+                "customers"
+            ],
+            "x-enum-varnames": [
+                "TemplateKindSales",
+                "TemplateKindNews",
+                "TemplateKindCustomers"
+            ]
+        },
+        "entities.TemplateLanguage": {
+            "type": "string",
+            "enum": [
+                "ne",
+                "en"
+            ],
+            "x-enum-varnames": [
+                "TemplateLanguageNepali",
+                "TemplateLanguageEnglish"
+            ]
+        },
         "entities.User": {
             "type": "object",
             "required": [
@@ -5798,6 +6395,64 @@ const docTemplate = `{
                 "user_id": {
                     "type": "string",
                     "example": "WB7DRDWrJZRGbYrv2CKGkqbzvqdC"
+                }
+            }
+        },
+        "requests.AudienceCheck": {
+            "type": "object",
+            "required": [
+                "recipients"
+            ],
+            "properties": {
+                "ignore_cap": {
+                    "description": "IgnoreCap includes contacts who got a bulk SMS in the last 7 days.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "recipients": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "+9779841000001"
+                    ]
+                },
+                "template_id": {
+                    "description": "TemplateID turns on the template type's stage rule and the already-received check.",
+                    "type": "string",
+                    "example": "32343a19-da5e-4b1b-a767-3298a73703cb"
+                }
+            }
+        },
+        "requests.BrandSignatureItem": {
+            "type": "object",
+            "required": [
+                "brand",
+                "signature"
+            ],
+            "properties": {
+                "brand": {
+                    "type": "string",
+                    "example": "Saubhagya Construction"
+                },
+                "signature": {
+                    "type": "string",
+                    "example": "- Saubhagya Construction, 01-5555555"
+                }
+            }
+        },
+        "requests.BrandSignaturesStore": {
+            "type": "object",
+            "required": [
+                "signatures"
+            ],
+            "properties": {
+                "signatures": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/requests.BrandSignatureItem"
+                    }
                 }
             }
         },
@@ -6112,6 +6767,21 @@ const docTemplate = `{
                     "type": "string",
                     "example": "+18005550199"
                 },
+                "guardrails": {
+                    "description": "Guardrails leaves out opted-out contacts, contacts whose stage does not fit the template type,\ncontacts who already got the template, and contacts who got a bulk SMS in the last 7 days.",
+                    "type": "boolean",
+                    "example": true
+                },
+                "ignore_cap": {
+                    "description": "IgnoreCap keeps contacts who got a bulk SMS in the last 7 days when Guardrails is on.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "personalize": {
+                    "description": "Personalize fills in template variables such as {name|Hajur} for each recipient from their saved contact.",
+                    "type": "boolean",
+                    "example": false
+                },
                 "request_id": {
                     "description": "RequestID is an optional parameter used to track a request from the client's perspective",
                     "type": "string",
@@ -6121,6 +6791,11 @@ const docTemplate = `{
                     "description": "SendAt schedules the first batch. When it is empty or in the past the messages start sending right away.\nBatches of 15 then follow at the phone's send rate.",
                     "type": "string",
                     "example": "2026-12-19T09:00:00+05:45"
+                },
+                "template_id": {
+                    "description": "TemplateID is the template the content came from. Its brand and language are used for {brand} and {area}.",
+                    "type": "string",
+                    "example": "32343a19-da5e-4b1b-a767-3298a73703cb"
                 },
                 "to": {
                     "type": "array",
@@ -6485,6 +7160,42 @@ const docTemplate = `{
                 }
             }
         },
+        "requests.TemplateStore": {
+            "type": "object",
+            "required": [
+                "content",
+                "kind",
+                "language",
+                "name"
+            ],
+            "properties": {
+                "add_signature": {
+                    "description": "AddSignature appends the brand's signature. It defaults to true when left out.",
+                    "type": "boolean",
+                    "example": true
+                },
+                "brand": {
+                    "type": "string",
+                    "example": "Saubhagya Construction"
+                },
+                "content": {
+                    "type": "string",
+                    "example": "Namaste {name|Hajur}, naksa pass ko lagi free consultation."
+                },
+                "kind": {
+                    "type": "string",
+                    "example": "sales"
+                },
+                "language": {
+                    "type": "string",
+                    "example": "ne"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "Naksa Pass offer"
+                }
+            }
+        },
         "requests.UserNotificationUpdate": {
             "type": "object",
             "required": [
@@ -6595,6 +7306,27 @@ const docTemplate = `{
                 }
             }
         },
+        "responses.AudienceCheckResponse": {
+            "type": "object",
+            "required": [
+                "data",
+                "message",
+                "status"
+            ],
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/entities.AudienceCheck"
+                },
+                "message": {
+                    "type": "string",
+                    "example": "Request handled successfully"
+                },
+                "status": {
+                    "type": "string",
+                    "example": "success"
+                }
+            }
+        },
         "responses.BadRequest": {
             "type": "object",
             "required": [
@@ -6650,6 +7382,30 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/entities.BillingUsage"
+                    }
+                },
+                "message": {
+                    "type": "string",
+                    "example": "Request handled successfully"
+                },
+                "status": {
+                    "type": "string",
+                    "example": "success"
+                }
+            }
+        },
+        "responses.BrandSignaturesResponse": {
+            "type": "object",
+            "required": [
+                "data",
+                "message",
+                "status"
+            ],
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/entities.BrandSignature"
                     }
                 },
                 "message": {
@@ -7297,6 +8053,51 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/entities.Segment"
+                    }
+                },
+                "message": {
+                    "type": "string",
+                    "example": "Request handled successfully"
+                },
+                "status": {
+                    "type": "string",
+                    "example": "success"
+                }
+            }
+        },
+        "responses.TemplateResponse": {
+            "type": "object",
+            "required": [
+                "data",
+                "message",
+                "status"
+            ],
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/entities.Template"
+                },
+                "message": {
+                    "type": "string",
+                    "example": "Request handled successfully"
+                },
+                "status": {
+                    "type": "string",
+                    "example": "success"
+                }
+            }
+        },
+        "responses.TemplatesResponse": {
+            "type": "object",
+            "required": [
+                "data",
+                "message",
+                "status"
+            ],
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/entities.Template"
                     }
                 },
                 "message": {

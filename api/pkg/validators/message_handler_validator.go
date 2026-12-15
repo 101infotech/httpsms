@@ -14,6 +14,7 @@ import (
 	"github.com/NdoleStudio/stacktrace"
 
 	"github.com/NdoleStudio/httpsms/pkg/entities"
+	"github.com/google/uuid"
 
 	"github.com/NdoleStudio/httpsms/pkg/requests"
 	"github.com/NdoleStudio/httpsms/pkg/telemetry"
@@ -219,6 +220,15 @@ func (validator MessageHandlerValidator) ValidateMessageBulkSend(ctx context.Con
 	result := v.ValidateStruct()
 	if len(result) != 0 {
 		return result
+	}
+
+	if request.Personalize {
+		validateTemplateContent(result, "content", request.Content, 1024)
+	}
+	if request.TemplateID != "" {
+		if _, err := uuid.Parse(request.TemplateID); err != nil {
+			result.Add("template_id", "The template_id must be a valid UUID.")
+		}
 	}
 
 	if request.SendAt != nil && request.SendAt.After(time.Now().Add(maxBulkScheduleAhead)) {

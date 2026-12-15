@@ -434,3 +434,63 @@ func (service *ContactService) invalidate(userID entities.UserID, phoneNumbers [
 		service.cache.Del(service.cacheKey(userID, phoneNumber))
 	}
 }
+
+// OptOutByReply marks every contact with the phone number as opted out after
+// they replied with a stop keyword. A number that is not a contact yet is
+// saved as one, so later sends to it are left out too. It returns how many
+// contacts changed.
+func (service *ContactService) OptOutByReply(ctx context.Context, userID entities.UserID, phoneNumber string, reply string) (int, error) {
+	ctx, span := service.tracer.Start(ctx)
+	defer span.End()
+
+	now := time.Now().UTC()
+	reason := fmt.Sprintf("replied %q", truncateRunes(reply, 60))
+
+	contacts, err := service.repository.FetchByPhoneNumbers(ctx, userID, []string{phoneNumber})
+	if err != nil {
+		return 0, service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot fetch contacts of [%s] for user [%s]", phoneNumber, userID))
+	}
+
+	if len(*contacts) == 0 {
+		contact := &entities.Contact{
+			ID:           uuid.New(),
+			UserID:       userID,
+			Name:         phoneNumber,
+			PhoneNumbers: []string{phoneNumber},
+			Stage:        entities.ContactStageNew,
+			Properties:   entities.ContactProperties{},
+			OptedOutAt:   &now,
+			OptOutReason: reason,
+			CreatedAt:    now,
+			UpdatedAt:    now,
+		}
+		if err = service.CreateMany(ctx, userID, []*entities.Contact{contact}); err != nil {
+			return 0, service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot save opted out number for user [%s]", userID))
+		}
+		return 1, nil
+	}
+
+	changed := 0
+	for index := range *contacts {
+		contact := &(*contacts)[index]
+		if contact.OptedOutAt != nil {
+			continue
+		}
+		contact.OptedOutAt = &now
+		contact.OptOutReason = reason
+		contact.UpdatedAt = now
+		if err = service.Update(ctx, contact, contact.PhoneNumbers); err != nil {
+			return changed, service.tracer.WrapErrorSpan(span, stacktrace.Propagatef(err, "cannot opt out contact [%s]", contact.ID))
+		}
+		changed++
+	}
+	return changed, nil
+}
+
+func truncateRunes(value string, limit int) string {
+	runes := []rune(value)
+	if len(runes) <= limit {
+		return value
+	}
+	return string(runes[:limit]) + "…"
+}
