@@ -30,6 +30,12 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
             return
         }
 
+        remoteMessage.data[Constants.KEY_CALL_ID]?.let { callID ->
+            Timber.i("received voice call [$callID]")
+            com.httpsms.voice.VoiceCallWorker.enqueue(this, callID)
+            return
+        }
+
         val messageID = remoteMessage.data[Constants.KEY_MESSAGE_ID]
         if (messageID == null)  {
             Timber.e("cannot get message id from notification data with key [${Constants.KEY_MESSAGE_ID}]")
@@ -76,6 +82,8 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
                 if (isStored) {
                     PhoneNumberSync.sync(applicationContext)
                 }
+                // Voice calls: tell the server whether this phone can place them right now.
+                com.httpsms.voice.VoiceStatus.report(applicationContext)
             } catch (exception: Exception) {
                 Timber.e(exception)
             }

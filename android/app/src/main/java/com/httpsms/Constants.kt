@@ -15,6 +15,9 @@ class Constants {
 
         const val KEY_HEARTBEAT_ID = "KEY_HEARTBEAT_ID"
 
+        /** Voice-message call to place (Saubhagya AI pushes it like a message id). */
+        const val KEY_CALL_ID = "KEY_CALL_ID"
+
         const val SIM1 = "SIM1"
         const val SIM2 = "SIM2"
 

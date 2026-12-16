@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.BatteryAlert
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
@@ -73,7 +74,8 @@ fun MainScreen(
     onSimsClick: () -> Unit,
     onSmsPermissionClick: () -> Unit,
     onBatteryOptimizationClick: () -> Unit,
-    onHeartbeatClick: () -> Unit
+    onHeartbeatClick: () -> Unit,
+    onVoiceClick: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val needsAttention = !uiState.isSmsPermissionGranted || !uiState.isBatteryOptimizationDisabled
@@ -159,6 +161,30 @@ fun MainScreen(
                             }
                         }
                     }
+                }
+            }
+
+            // Voice messages: this phone calls customers and plays the owner's recording.
+            SgCard(contentPadding = 0.dp) {
+                Box(modifier = Modifier.clickable(onClick = onVoiceClick).padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    SgRow(
+                        title = "Voice calls",
+                        subtitle = "Call customers and play your recorded message",
+                        leading = {
+                            IconTile(
+                                Icons.Filled.Call,
+                                MaterialTheme.colorScheme.secondaryContainer,
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        },
+                        trailing = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    )
                 }
             }
 

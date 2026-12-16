@@ -58,6 +58,7 @@ class MainActivity : AppCompatActivity() {
                         intent.data = Uri.parse("package:$packageName")
                         startActivity(intent)
                     },
+                    onVoiceClick = { startActivity(Intent(this, com.httpsms.voice.VoiceActivity::class.java)) },
                     onHeartbeatClick = {
                         viewModel.sendHeartbeat(this) { error ->
                             if (error != null) {
