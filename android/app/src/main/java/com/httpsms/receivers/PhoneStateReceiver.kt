@@ -159,7 +159,7 @@ class PhoneStateReceiver : BroadcastReceiver() {
         override fun doWork(): Result {
             Timber.i("[${this.inputData.getString(Constants.KEY_MESSAGE_SIM)}] forwarding missed call from [${this.inputData.getString(Constants.KEY_MESSAGE_FROM)}] to [${this.inputData.getString(Constants.KEY_MESSAGE_TO)}]")
 
-            if (HttpSmsApiService.create(applicationContext).sendMissedCallEvent(
+            if (HttpSmsApiService.create(applicationContext, this.inputData.getString(Constants.KEY_MESSAGE_SIM) ?: Constants.SIM1).sendMissedCallEvent(
                     this.inputData.getString(Constants.KEY_MESSAGE_SIM)!!,
                     this.inputData.getString(Constants.KEY_MESSAGE_FROM)!!,
                     this.inputData.getString(Constants.KEY_MESSAGE_TO)!!,

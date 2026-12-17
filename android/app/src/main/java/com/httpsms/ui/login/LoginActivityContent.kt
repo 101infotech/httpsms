@@ -22,7 +22,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.QrCodeScanner
@@ -34,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -55,6 +58,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -92,7 +96,7 @@ fun LoginScreen(
             LotusBadge(size = 64.dp)
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "SAUBHAGYA SMS GATEWAY",
+                text = "SMS BY SAUBHAGYA",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -105,54 +109,60 @@ fun LoginScreen(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Primary path: scan the pairing code from the dashboard.
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(sg.hero)
-                    .clickable(enabled = !uiState.isLoading, onClick = onQrScanClick)
-                    .padding(18.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
+            ModeTabs(mode = uiState.mode, enabled = !uiState.isLoading, onChange = { viewModel.setMode(it) })
+
+            if (uiState.mode == "account") {
+                AccountSection(viewModel = viewModel, uiState = uiState)
+            } else {
+                // Primary path: scan the pairing code from the dashboard.
+                Row(
                     modifier = Modifier
-                        .size(52.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(Color.White.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(sg.hero)
+                        .clickable(enabled = !uiState.isLoading, onClick = onQrScanClick)
+                        .padding(18.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Filled.QrCodeScanner, contentDescription = null, tint = sg.onHero, modifier = Modifier.size(28.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color.White.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Filled.QrCodeScanner, contentDescription = null, tint = sg.onHero, modifier = Modifier.size(28.dp))
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Scan to pair", color = sg.onHero, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("Use the QR code on the web dashboard", color = sg.onHeroMuted, fontSize = 13.sp)
+                    }
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = sg.onHero)
                 }
-                Spacer(modifier = Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Scan to pair", color = sg.onHero, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
-                    Text("Use the QR code on the web dashboard", color = sg.onHeroMuted, fontSize = 13.sp)
-                }
-                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = sg.onHero)
-            }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outline)
-                Text(
-                    text = "or enter your API key",
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outline)
+                    Text(
+                        text = "or enter your API key",
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outline)
+                }
+
+                SgTextField(
+                    value = uiState.apiKey,
+                    onValueChange = { viewModel.onApiKeyChange(it) },
+                    label = stringResource(id = R.string.text_area_api_key),
+                    icon = Icons.Filled.Key,
+                    error = uiState.apiKeyError,
+                    keyboardType = KeyboardType.Text,
+                    enabled = !uiState.isLoading
                 )
-                HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outline)
             }
-
-            SgTextField(
-                value = uiState.apiKey,
-                onValueChange = { viewModel.onApiKeyChange(it) },
-                label = stringResource(id = R.string.text_area_api_key),
-                icon = Icons.Filled.Key,
-                error = uiState.apiKeyError,
-                keyboardType = KeyboardType.Text,
-                enabled = !uiState.isLoading
-            )
 
             SgTextField(
                 value = uiState.phoneNumberSIM1,
@@ -201,15 +211,21 @@ fun LoginScreen(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
+                    // Host only, one line: the /sms path is the same for every server.
                     Text(
-                        text = "Server: " + uiState.serverUrl.removePrefix("https://").removePrefix("http://"),
+                        text = "Server: " + uiState.serverUrl.removePrefix("https://").removePrefix("http://").substringBefore('/'),
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
                     Text(
                         text = "Change",
-                        modifier = Modifier.clickable { editServer = true },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { editServer = true }
+                            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -219,7 +235,7 @@ fun LoginScreen(
 
         Button(
             onClick = onLoginClick,
-            enabled = !uiState.isLoading,
+            enabled = !uiState.isLoading && (uiState.mode != "account" || uiState.accountToken != null),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 16.dp)
@@ -243,20 +259,161 @@ fun LoginScreen(
     }
 }
 
+/** "Sign in" (pick a business for each SIM) or "Pairing code" (QR / key from the website). */
+@Composable
+private fun ModeTabs(mode: String, enabled: Boolean, onChange: (String) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(50))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(4.dp)
+    ) {
+        listOf("account" to "Sign in", "code" to "Pairing code").forEach { (key, label) ->
+            val on = mode == key
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(50))
+                    .background(if (on) MaterialTheme.colorScheme.surface else Color.Transparent)
+                    .clickable(enabled = enabled) { onChange(key) }
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(label, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, color = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/** Sign in with the Saubhagya AI account, then choose which business each SIM works for. */
+@Composable
+private fun AccountSection(viewModel: LoginViewModel, uiState: LoginUiState) {
+    if (uiState.accountToken == null) {
+        SgTextField(
+            value = uiState.email,
+            onValueChange = { viewModel.onEmailChange(it) },
+            label = "Email",
+            icon = Icons.Filled.Email,
+            error = null,
+            keyboardType = KeyboardType.Email,
+            enabled = !uiState.isLoading
+        )
+        OutlinedTextField(
+            value = uiState.password,
+            onValueChange = { viewModel.onPasswordChange(it) },
+            label = { Text("Password") },
+            leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
+            modifier = Modifier.fillMaxWidth(),
+            isError = uiState.accountError != null,
+            supportingText = uiState.accountError?.let { { Text(it) } },
+            singleLine = true,
+            shape = RoundedCornerShape(18.dp),
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+            enabled = !uiState.isLoading
+        )
+        Button(
+            onClick = { viewModel.signIn() },
+            enabled = !uiState.isLoading,
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            shape = RoundedCornerShape(50),
+            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer)
+        ) { Text("Sign in", fontWeight = FontWeight.Bold) }
+        Text(
+            text = "Use your Saubhagya AI owner or admin login. Your password isn't saved on this phone.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        return
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = "Signed in as ${uiState.accountEmail}",
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = "Sign out",
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { viewModel.signOutAccount() }.padding(6.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary
+        )
+    }
+    SimBusinessPicker(
+        title = if (uiState.isDualSim) "SIM 1 works for" else "This phone works for",
+        number = uiState.phoneNumberSIM1,
+        businesses = uiState.businesses,
+        selected = uiState.sim1Business,
+        allowNone = uiState.isDualSim,
+        onPick = { viewModel.pickBusiness(com.httpsms.Constants.SIM1, it) }
+    )
+    if (uiState.isDualSim) {
+        SimBusinessPicker(
+            title = "SIM 2 works for",
+            number = uiState.phoneNumberSIM2,
+            businesses = uiState.businesses,
+            selected = uiState.sim2Business,
+            allowNone = true,
+            onPick = { viewModel.pickBusiness(com.httpsms.Constants.SIM2, it) }
+        )
+        Text(
+            text = if (uiState.sim1Business.isNotEmpty() && uiState.sim2Business.isNotEmpty() && uiState.sim1Business != uiState.sim2Business)
+                "Each SIM gets its own key: SIM 1's SMS go to one business, SIM 2's to the other."
+            else "Pick a different business for SIM 2 to give it its own key.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+    uiState.accountError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+}
+
+@Composable
+private fun SimBusinessPicker(title: String, number: String, businesses: List<com.httpsms.AccountApi.Business>, selected: String, allowNone: Boolean, onPick: (String) -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(vertical = 6.dp)
+    ) {
+        Text(
+            text = title + if (number.isNotBlank()) " · $number" else "",
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        val options = businesses.map { it.id to it.name } + if (allowNone) listOf("" to "Not used") else emptyList()
+        options.forEach { (id, name) ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onPick(id) }
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RadioButton(selected = selected == id, onClick = { onPick(id) })
+                Text(name, style = MaterialTheme.typography.bodyLarge, color = if (id.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+            }
+        }
+    }
+}
+
 @Composable
 private fun ApiKeyHelpText() {
     val uriHandler = LocalUriHandler.current
     val text = stringResource(id = R.string.get_your_api_key).replace("\n", " ")
-    val linkText = "sms.saubhagyagroup.com/settings"
+    val linkText = "ai.saubhagyagroup.com/sms"
     val start = text.indexOf(linkText)
     val annotated = buildAnnotatedString {
         if (start >= 0) {
             append(text.substring(0, start))
             withLink(
                 LinkAnnotation.Url(
-                    url = "https://sms.saubhagyagroup.com/settings",
+                    url = "https://ai.saubhagyagroup.com/sms#phones",
                     styles = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)),
-                    linkInteractionListener = { uriHandler.openUri("https://sms.saubhagyagroup.com/settings") }
+                    linkInteractionListener = { uriHandler.openUri("https://ai.saubhagyagroup.com/sms#phones") }
                 )
             ) { append(linkText) }
             append(text.substring(start + linkText.length))

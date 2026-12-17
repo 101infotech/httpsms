@@ -7,7 +7,8 @@ import java.net.URLDecoder
  * What a pairing QR (or link) from the web dashboard carries.
  * Saubhagya AI shows `saubhagyasms://pair?server=<https://…/sms>&key=<pk_…>`; older dashboards show only the key.
  */
-data class Pairing(val apiKey: String?, val serverUrl: String?)
+/** [sim]: "SIM2" when the code is for SIM 2 only (a second company on a shared phone). */
+data class Pairing(val apiKey: String?, val serverUrl: String?, val sim: String? = null)
 
 object PairingParser {
     fun parse(contents: String?): Pairing? {
@@ -24,7 +25,8 @@ object PairingParser {
             }
             val key = query["key"]?.trim()?.takeIf { it.isNotEmpty() }
             val server = query["server"]?.trim()?.trimEnd('/')?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
-            if (key == null && server == null) null else Pairing(key, server)
+            val sim = query["sim"]?.trim()?.uppercase()?.takeIf { it == "SIM1" || it == "SIM2" }
+            if (key == null && server == null) null else Pairing(key, server, sim)
         } catch (e: Exception) {
             null
         }

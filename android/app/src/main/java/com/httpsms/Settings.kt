@@ -11,6 +11,8 @@ import java.time.format.DateTimeFormatter
 
 object Settings {
     private const val SETTINGS_SIM1_PHONE_NUMBER = "SETTINGS_SIM1_PHONE_NUMBER"
+    private const val SETTINGS_SIM1_COMPANY = "SETTINGS_SIM1_COMPANY"
+    private const val SETTINGS_SIM2_COMPANY = "SETTINGS_SIM2_COMPANY"
     private const val SETTINGS_SIM2_PHONE_NUMBER = "SETTINGS_SIM2_PHONE_NUMBER"
     private const val SETTINGS_SIM1_ACTIVE = "SETTINGS_SIM1_ACTIVE_STATUS"
     private const val SETTINGS_SIM2_ACTIVE = "SETTINGS_SIM2_ACTIVE_STATUS"
@@ -20,6 +22,7 @@ object Settings {
     private const val SETTINGS_SIM2_INCOMING_CALL_ACTIVE = "SETTINGS_SIM2_INCOMING_CALL_ACTIVE"
     private const val SETTINGS_DEBUG_LOG_ENABLED = "SETTINGS_DEBUG_LOG_ENABLED"
     private const val SETTINGS_API_KEY = "SETTINGS_API_KEY"
+    private const val SETTINGS_SIM2_API_KEY = "SETTINGS_SIM2_API_KEY"
     private const val SETTINGS_SERVER_URL = "SETTINGS_SERVER_URL"
     private const val SETTINGS_FCM_TOKEN = "SETTINGS_FCM_TOKEN"
     private const val SETTINGS_USER_ID = "SETTINGS_USER_ID"
@@ -276,6 +279,27 @@ object Settings {
         return getApiKey(context) ?: ""
     }
 
+    /**
+     * A dual-SIM phone can serve two companies: SIM 2 then has its own device key, from the other company's
+     * "SIM 2 only" pairing code. Null means SIM 2 belongs to the same company as SIM 1.
+     */
+    fun getSim2ApiKey(context: Context): String? {
+        return PreferenceManager.getDefaultSharedPreferences(context).getString(this.SETTINGS_SIM2_API_KEY, null)?.takeIf { it.isNotBlank() }
+    }
+
+    fun setSim2ApiKey(context: Context, apiKey: String?) {
+        Timber.d(Settings::setSim2ApiKey.name)
+        PreferenceManager.getDefaultSharedPreferences(context).edit().putString(this.SETTINGS_SIM2_API_KEY, apiKey).remove(SETTINGS_SIM2_COMPANY).apply()
+    }
+
+    /** The key for this SIM's company. */
+    fun getApiKeyForSim(context: Context, sim: String): String {
+        if (sim == Constants.SIM2) {
+            getSim2ApiKey(context)?.let { return it }
+        }
+        return getApiKeyOrDefault(context)
+    }
+
     fun isCharging(context: Context): Boolean {
         val myBatteryManager = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
         return myBatteryManager.isCharging
@@ -298,7 +322,8 @@ object Settings {
     }
 
     fun getServerUrlOrDefault(context:Context): URI {
-        val urlString = getServerUrl(context) ?: "https://sms-api.saubhagyagroup.com"
+        // sms.saubhagyagroup.com is retired: phones talk to Saubhagya AI's phone API (docs/SMS_RETIREMENT_PLAN.md).
+        val urlString = getServerUrl(context) ?: "https://saubhagya-ai-api.saubhagyagroup.com/sms"
         return URI(urlString)
     }
 
@@ -325,10 +350,35 @@ object Settings {
     fun setApiKeyAsync(context: Context, apiKey: String?) {
         Timber.d(Settings::setApiKeyAsync.name)
 
+        // A new key can mean a new company: forget the names until the server says again.
         PreferenceManager.getDefaultSharedPreferences(context)
             .edit()
             .putString(this.SETTINGS_API_KEY, apiKey)
+            .remove(SETTINGS_SIM1_COMPANY)
+            .remove(SETTINGS_SIM2_COMPANY)
             .apply()
+    }
+
+    /** The company this SIM sends for, as the server last said (see [CompanySync]). */
+    fun getCompany(context: Context, sim: String): String? {
+        val key = if (sim == Constants.SIM2) SETTINGS_SIM2_COMPANY else SETTINGS_SIM1_COMPANY
+        return PreferenceManager.getDefaultSharedPreferences(context).getString(key, null)?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * Why this SIM's company is not known: "offline" (server not reached), "rejected" (the key was refused),
+     * "unknown" (the server answered without a name: it needs updating), or null (known, or not asked yet).
+     */
+    fun getCompanyIssue(context: Context, sim: String): String? =
+        PreferenceManager.getDefaultSharedPreferences(context).getString("SETTINGS_${sim}_COMPANY_ISSUE", null)
+
+    fun setCompanyIssue(context: Context, sim: String, issue: String?) {
+        PreferenceManager.getDefaultSharedPreferences(context).edit().putString("SETTINGS_${sim}_COMPANY_ISSUE", issue).apply()
+    }
+
+    fun setCompany(context: Context, sim: String, name: String?) {
+        val key = if (sim == Constants.SIM2) SETTINGS_SIM2_COMPANY else SETTINGS_SIM1_COMPANY
+        PreferenceManager.getDefaultSharedPreferences(context).edit().putString(key, name).apply()
     }
 
     fun getFcmToken(context: Context): String?{

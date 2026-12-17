@@ -208,7 +208,7 @@ class ReceivedReceiver: BroadcastReceiver()
                 attachments = attachments
             )
 
-            val success = HttpSmsApiService.create(applicationContext).receive(request)
+            val success = HttpSmsApiService.create(applicationContext, sim).receive(request)
 
             // Cleanup temp files
             attachmentsData?.forEach {

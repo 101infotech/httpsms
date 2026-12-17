@@ -13,19 +13,21 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
-// Saubhagya Group family palette (shared with Griha Pravesh):
-// cream canvas, one maroon primary, Himalayan gold accent.
-val SgPrimary = Color(0xFFAB1F3D)
-val SgPrimarySoft = Color(0xFFF3E3E7)
-val SgCanvas = Color(0xFFFAF6F1)
-val SgInk = Color(0xFF1F1A1C)
-val SgMuted = Color(0xFF6E6467)
-val SgGold = Color(0xFFF6D9A0)
-val SgGoldSoft = Color(0xFFF5E7CC)
+// Saubhagya AI palette, the same tokens as the web dashboard and the
+// Saubhagya AI phone app: forest green, marigold accent, warm cream canvas.
+val SgPrimary = Color(0xFF0B3B2E)      // forest
+val SgPrimary2 = Color(0xFF14684F)     // forest-2, links and active states
+val SgPrimarySoft = Color(0xFFE8F2EE)  // forest-50
+val SgCanvas = Color(0xFFFBF8F3)       // cream
+val SgInk = Color(0xFF0B1F18)
+val SgMuted = Color(0xFF55635D)        // ink-2
+val SgGold = Color(0xFFF5B83D)         // marigold
+val SgGoldSoft = Color(0xFFFEF6E4)     // marigold-50
 val SgGoldInk = Color(0xFF7A5410)
-val SgSuccess = Color(0xFF0A7A4F)
-val SgSuccessSoft = Color(0xFFE5F0EA)
-val SgLine = Color(0xFFEFE7E1)
+val SgSuccess = Color(0xFF14684F)
+val SgSuccessSoft = Color(0xFFE8F2EE)
+val SgLine = Color(0xFFE7E2D9)
+val SgLive = Color(0xFF22C55E)
 
 /** Colours that the Material scheme has no slot for. */
 data class SgExtraColors(
@@ -39,17 +41,17 @@ data class SgExtraColors(
 private val LightExtras = SgExtraColors(
     hero = SgPrimary,
     onHero = Color.White,
-    onHeroMuted = Color(0xFFF7D3DB),
+    onHeroMuted = Color(0xFFB9D6CB),
     gold = SgGold,
-    onGold = SgGoldInk,
+    onGold = SgInk,
 )
 
 private val DarkExtras = SgExtraColors(
-    hero = Color(0xFF7A1730),
+    hero = Color(0xFF0F4A3A),
     onHero = Color.White,
-    onHeroMuted = Color(0xFFF2C2CD),
+    onHeroMuted = Color(0xFFB9D6CB),
     gold = SgGold,
-    onGold = SgGoldInk,
+    onGold = SgInk,
 )
 
 val LocalSgColors = staticCompositionLocalOf { LightExtras }
@@ -71,37 +73,41 @@ private val LightColorScheme = lightColorScheme(
     onBackground = SgInk,
     surface = Color.White,
     onSurface = SgInk,
-    surfaceVariant = Color(0xFFF1ECE8),
+    surfaceVariant = Color(0xFFF3EFE8),
     onSurfaceVariant = SgMuted,
-    surfaceContainerHighest = Color(0xFFE6DDD8),
-    outline = Color(0xFFD9CDC8),
+    surfaceContainerHighest = Color(0xFFE7E2D9),
+    outline = Color(0xFFD5CEC2),
     outlineVariant = SgLine,
-    error = Color(0xFFC62828),
+    error = Color(0xFFB42318),
+    errorContainer = Color(0xFFFEF3F2),
+    onErrorContainer = Color(0xFFB42318),
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = Color(0xFFF28BA2),
-    onPrimary = Color(0xFF3A0712),
-    primaryContainer = Color(0xFF5A1426),
-    onPrimaryContainer = Color(0xFFFFD9E1),
+    primary = Color(0xFF7FD4AC),
+    onPrimary = Color(0xFF00382A),
+    primaryContainer = Color(0xFF123F33),
+    onPrimaryContainer = Color(0xFFBDEBD5),
     secondary = Color(0xFF7FD4AC),
-    onSecondary = Color(0xFF00391F),
-    secondaryContainer = Color(0xFF0F3A28),
-    onSecondaryContainer = Color(0xFF9EE0C0),
+    onSecondary = Color(0xFF00382A),
+    secondaryContainer = Color(0xFF123F33),
+    onSecondaryContainer = Color(0xFFBDEBD5),
     tertiary = SgGold,
     onTertiary = Color(0xFF3F2B05),
     tertiaryContainer = Color(0xFF4A3510),
-    onTertiaryContainer = SgGold,
-    background = Color(0xFF161112),
-    onBackground = Color(0xFFF3ECEE),
-    surface = Color(0xFF221A1C),
-    onSurface = Color(0xFFF3ECEE),
-    surfaceVariant = Color(0xFF2E2427),
-    onSurfaceVariant = Color(0xFFBFAFB3),
-    surfaceContainerHighest = Color(0xFF3A2E31),
-    outline = Color(0xFF5A4A4E),
-    outlineVariant = Color(0xFF3A2E31),
+    onTertiaryContainer = Color(0xFFFCDDA0),
+    background = Color(0xFF0B1512),
+    onBackground = Color(0xFFEDF2EF),
+    surface = Color(0xFF14201C),
+    onSurface = Color(0xFFEDF2EF),
+    surfaceVariant = Color(0xFF1D2B26),
+    onSurfaceVariant = Color(0xFFA9B8B1),
+    surfaceContainerHighest = Color(0xFF2A3A34),
+    outline = Color(0xFF3F524A),
+    outlineVariant = Color(0xFF24332E),
     error = Color(0xFFFFB4AB),
+    errorContainer = Color(0xFF4A1512),
+    onErrorContainer = Color(0xFFFFB4AB),
 )
 
 @Composable
@@ -127,7 +133,13 @@ fun HttpSmsTheme(
         MaterialTheme(
             colorScheme = colorScheme,
             typography = Typography,
-            content = content
-        )
+        ) {
+            // Text on plain backgrounds (not inside a Surface) must follow the theme too, or it
+            // stays black in dark mode.
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.material3.LocalContentColor provides colorScheme.onBackground,
+                content = content,
+            )
+        }
     }
 }

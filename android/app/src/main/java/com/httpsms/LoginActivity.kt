@@ -31,6 +31,13 @@ class LoginActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Already paired, and this is another company's "SIM 2 only" link: pair SIM 2 to it.
+        if (Settings.isLoggedIn(this)) {
+            val p = PairingParser.parse(intent?.dataString)
+            if (p?.apiKey != null && p.sim == Constants.SIM2) {
+                Sim2Pairing.pair(this, p.apiKey) { _, msg -> Toast.makeText(applicationContext, msg, Toast.LENGTH_LONG).show() }
+            }
+        }
         redirectToMain()
         
         viewModel.initialize(this, getString(R.string.default_server_url))
@@ -95,7 +102,7 @@ class LoginActivity : AppCompatActivity() {
             // Never echo the key: it is a secret.
             Toast.makeText(this, "Pairing code scanned", Toast.LENGTH_SHORT).show()
         } else {
-            Toast.makeText(this, "That QR code is not a Saubhagya SMS pairing code", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "That QR code isn't an SMS by Saubhagya pairing code", Toast.LENGTH_LONG).show()
         }
     }
 

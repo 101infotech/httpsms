@@ -13,7 +13,7 @@ import timber.log.Timber
 import java.util.concurrent.Executors
 
 /**
- * Saubhagya SMS as the default phone app.
+ * SMS by Saubhagya as the default phone app.
  *  - Voice-message calls: hang up if nobody answers in time; when the customer answers, move the call
  *    into background audio processing (the phone's own speaker and mic go quiet) and have the
  *    call-audio helper play the recording into the call; hang up when it has played; report the end.
@@ -33,14 +33,20 @@ class VoiceInCallService : InCallService() {
         val voice = VoiceCallRegistry.claim(call, number, outgoing)
         val callback = object : Call.Callback() {
             override fun onStateChanged(call: Call, state: Int) {
-                if (voice != null) onVoiceState(call, voice) else VoiceCallRegistry.notifyListeners()
+                if (voice != null) onVoiceState(call, voice) else {
+                    VoiceCallRegistry.notifyListeners()
+                    refreshNotification()
+                }
             }
         }
         callbacks[call] = callback
         call.registerCallback(callback)
         if (voice == null) {
             VoiceCallRegistry.addHuman(call)
-            startActivity(Intent(this, InCallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            // The notification's full-screen intent shows a ringing call over the lock screen; opening the
+            // screen directly covers the cases where Android lets us (app in front, outgoing calls).
+            refreshNotification()
+            runCatching { startActivity(Intent(this, InCallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) }
             return
         }
         Timber.i("voice call ${voice.job.id} to ${voice.job.to} added")
@@ -94,6 +100,7 @@ class VoiceInCallService : InCallService() {
     override fun onCallRemoved(call: Call) {
         callbacks.remove(call)?.let(call::unregisterCallback)
         val voice = VoiceCallRegistry.remove(call)
+        if (voice == null) refreshNotification()
         if (voice != null && !voice.reported) {
             voice.reported = true
             val cause = call.details.disconnectCause?.code
@@ -115,7 +122,13 @@ class VoiceInCallService : InCallService() {
         super.onCallRemoved(call)
     }
 
+    private fun refreshNotification() {
+        val app = applicationContext
+        if (!io.isShutdown) io.execute { CallNotifications.update(app) }
+    }
+
     override fun onDestroy() {
+        CallNotifications.update(applicationContext)
         io.shutdown()
         super.onDestroy()
     }

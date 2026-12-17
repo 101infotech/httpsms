@@ -47,6 +47,10 @@ data class Phone (
     val sim: String? = null,
 
     val name: String? = null,
+
+    /** The company this key sends for (Saubhagya AI). */
+    @Json(name = "company_name")
+    val companyName: String? = null,
 )
 
 data class Message (

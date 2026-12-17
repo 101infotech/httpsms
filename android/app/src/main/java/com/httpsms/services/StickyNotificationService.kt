@@ -65,13 +65,13 @@ class StickyNotificationService: Service() {
         )
 
         return builder
-            .setContentTitle("Saubhagya SMS gateway active")
+            .setContentTitle("SMS by Saubhagya is active")
             .setContentText("Sending and receiving SMS messages in the background.")
             .setContentIntent(pendingIntent)
             .setOngoing(true)
             .setSmallIcon(R.drawable.ic_stat_name)
-            // Saubhagya maroon accent for the notification header and icon tint.
-            .setColor(0xFFAB1F3D.toInt())
+            // Saubhagya AI forest accent for the notification header and icon tint.
+            .setColor(0xFF14684F.toInt())
             .build()
     }
 }

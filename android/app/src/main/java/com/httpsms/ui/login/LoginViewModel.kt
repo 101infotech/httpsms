@@ -10,6 +10,7 @@ import android.webkit.URLUtil
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.httpsms.AccountApi
 import com.httpsms.BuildConfig
 import com.httpsms.Constants
 import com.httpsms.HttpSmsApiService
@@ -37,7 +38,19 @@ data class LoginUiState(
     val phoneNumberSIM2Error: String? = null,
     val serverUrlError: String? = null,
     val isDualSim: Boolean = false,
-    val loginSuccess: Boolean = false
+    val loginSuccess: Boolean = false,
+    /** "account": sign in and pick a business per SIM; "code": pairing QR or key. */
+    val mode: String = "account",
+    val email: String = "",
+    val password: String = "",
+    val accountError: String? = null,
+    /** Set once signed in (kept only in memory until the phone is connected). */
+    val accountToken: String? = null,
+    val accountEmail: String = "",
+    val businesses: List<AccountApi.Business> = emptyList(),
+    /** Business id per SIM; "" = not used for any business. */
+    val sim1Business: String = "",
+    val sim2Business: String = ""
 )
 
 class LoginViewModel : ViewModel() {
@@ -131,6 +144,65 @@ class LoginViewModel : ViewModel() {
         return true
     }
 
+    fun setMode(mode: String) { _uiState.value = _uiState.value.copy(mode = mode, accountError = null) }
+    fun onEmailChange(value: String) { _uiState.value = _uiState.value.copy(email = value, accountError = null) }
+    fun onPasswordChange(value: String) { _uiState.value = _uiState.value.copy(password = value, accountError = null) }
+    fun pickBusiness(sim: String, businessId: String) {
+        _uiState.value = if (sim == Constants.SIM2) _uiState.value.copy(sim2Business = businessId) else _uiState.value.copy(sim1Business = businessId)
+    }
+
+    /** Step 1 of "Sign in": check the account and load the businesses it can connect phones for. */
+    fun signIn() {
+        val st = _uiState.value
+        if (st.email.isBlank() || st.password.isBlank()) { _uiState.value = st.copy(accountError = "Enter your email and password"); return }
+        _uiState.value = st.copy(isLoading = true, accountError = null)
+        viewModelScope.launch {
+            try {
+                val api = AccountApi(st.serverUrl)
+                val (token, list) = withContext(Dispatchers.IO) { val t = api.signIn(st.email, st.password); Pair(t, api.businesses(t)) }
+                if (list.isEmpty()) {
+                    withContext(Dispatchers.IO) { api.signOut(token) }
+                    _uiState.value = _uiState.value.copy(isLoading = false, password = "", accountError = "This account doesn't own or manage any business. Ask the owner to make you an admin.")
+                    return@launch
+                }
+                _uiState.value = _uiState.value.copy(
+                    isLoading = false, password = "", accountToken = token, accountEmail = st.email.trim(), businesses = list,
+                    sim1Business = list.first().id,
+                    sim2Business = if (_uiState.value.isDualSim) list.first().id else "",
+                )
+            } catch (e: Exception) {
+                Timber.e(e, "sign in failed")
+                _uiState.value = _uiState.value.copy(isLoading = false, accountError = e.message ?: "Could not sign in")
+            }
+        }
+    }
+
+    fun signOutAccount() {
+        val token = _uiState.value.accountToken
+        _uiState.value = _uiState.value.copy(accountToken = null, businesses = emptyList(), sim1Business = "", sim2Business = "")
+        if (token != null) viewModelScope.launch(Dispatchers.IO) { AccountApi(_uiState.value.serverUrl).signOut(token) }
+    }
+
+    /**
+     * Step 2 of "Sign in": one key per business. Same business on both SIMs → one line for the whole phone;
+     * different businesses → a "SIM 1 only" and a "SIM 2 only" line, each with its own key.
+     * Returns the main key and SIM 2's own key (null when SIM 2 goes with the main one).
+     */
+    private fun keysFromAccount(st: LoginUiState, phone1: String, phone2: String): Pair<String, String?> {
+        val api = AccountApi(st.serverUrl)
+        val token = st.accountToken ?: throw IllegalStateException("Sign in first")
+        val b1 = st.sim1Business
+        val b2 = if (st.isDualSim) st.sim2Business else ""
+        if (b1.isEmpty() && b2.isEmpty()) throw IllegalStateException("Pick a business for at least one SIM")
+        val name = android.os.Build.MODEL ?: "SMS phone"
+        return when {
+            b1.isNotEmpty() && (b2.isEmpty() || b2 == b1) ->
+                Pair(api.deviceKey(token, b1, name, if (st.isDualSim && b2.isEmpty()) Constants.SIM1 else "both", phone1), null)
+            b1.isEmpty() -> Pair(api.deviceKey(token, b2, name, Constants.SIM2, phone2), null)
+            else -> Pair(api.deviceKey(token, b1, name, Constants.SIM1, phone1), api.deviceKey(token, b2, name, Constants.SIM2, phone2))
+        }.also { api.signOut(token) }
+    }
+
     fun onServerUrlChange(value: String) {
         _uiState.value = _uiState.value.copy(serverUrl = value, serverUrlError = null)
     }
@@ -186,9 +258,26 @@ class LoginViewModel : ViewModel() {
                 return@launch
             }
 
+            var sim2Key: String? = null
+            var mainKey = apiKey
+            if (currentState.mode == "account") {
+                try {
+                    val keys = withContext(Dispatchers.IO) {
+                        keysFromAccount(currentState, PhoneNumberValidator.formatE164(phone1, countryCode), if (currentState.isDualSim) PhoneNumberValidator.formatE164(phone2, countryCode) else "")
+                    }
+                    mainKey = keys.first
+                    sim2Key = keys.second
+                    _uiState.value = _uiState.value.copy(accountToken = null)
+                } catch (e: Exception) {
+                    Timber.e(e, "could not create device keys")
+                    _uiState.value = _uiState.value.copy(isLoading = false, accountError = e.message ?: "Could not connect")
+                    return@launch
+                }
+            }
+
             val authResult = try {
                 withContext(Dispatchers.IO) {
-                    val service = HttpSmsApiService(apiKey, URI(serverUrl))
+                    val service = HttpSmsApiService(mainKey, URI(serverUrl))
                     val e164Phone1 = PhoneNumberValidator.formatE164(phone1, countryCode)
                     val response1 = service.updateFcmToken(e164Phone1, Constants.SIM1, Settings.getFcmToken(context) ?: "")
                     
@@ -198,7 +287,9 @@ class LoginViewModel : ViewModel() {
 
                     if (currentState.isDualSim) {
                         val e164Phone2 = PhoneNumberValidator.formatE164(phone2, countryCode)
-                        val response2 = service.updateFcmToken(e164Phone2, Constants.SIM2, Settings.getFcmToken(context) ?: "")
+                        // SIM 2 for another business registers with that business's own key.
+                        val sim2Service = if (sim2Key != null) HttpSmsApiService(sim2Key!!, URI(serverUrl)) else service
+                        val response2 = sim2Service.updateFcmToken(e164Phone2, Constants.SIM2, Settings.getFcmToken(context) ?: "")
                         return@withContext Pair(response2.second, response2.third)
                     }
 
@@ -223,7 +314,8 @@ class LoginViewModel : ViewModel() {
             }
 
             // Save settings
-            Settings.setApiKeyAsync(context, apiKey)
+            Settings.setApiKeyAsync(context, mainKey)
+            Settings.setSim2ApiKey(context, sim2Key)
             Settings.setServerUrlAsync(context, serverUrl)
             Settings.setSIM1PhoneNumber(context, PhoneNumberValidator.formatE164(phone1, countryCode))
             if (currentState.isDualSim) {

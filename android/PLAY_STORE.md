@@ -1,4 +1,4 @@
-# Publishing Saubhagya SMS to Google Play (internal testing)
+# Publishing SMS by Saubhagya to Google Play (internal testing)
 
 Internal testing lets up to 100 people install the app from the Play Store,
 with no "App not installed" / Play Protect block and with automatic updates.
@@ -6,12 +6,12 @@ with no "App not installed" / Play Protect block and with automatic updates.
 | Item | Value |
 | --- | --- |
 | Package name | `com.saubhagyagroup.sms` |
-| App name | Saubhagya SMS |
+| App name | SMS by Saubhagya |
 | Upload file | `Saubhagya-SMS-release.aab` (Android App Bundle) |
 | Signing | Upload key = `~/.android-keys/saubhagya-sms-release.jks` (alias `saubhagya-sms`). Let Google manage the app signing key (Play App Signing). |
-| Privacy policy | https://sms.saubhagyagroup.com/privacy-policy |
+| Privacy policy | https://ai.saubhagyagroup.com/privacy |
 | Support email | support@saubhagyagroup.com |
-| Website | https://sms.saubhagyagroup.com |
+| Website | https://ai.saubhagyagroup.com |
 
 ## 1. Developer account (one time)
 
@@ -25,7 +25,7 @@ with no "App not installed" / Play Protect block and with automatic updates.
 
 Play Console → **Create app**:
 
-- App name: **Saubhagya SMS**
+- App name: **SMS by Saubhagya**
 - Default language: English
 - App or game: **App** · Free or paid: **Free**
 - Tick the declarations → **Create app**.
@@ -47,12 +47,14 @@ For each later update, increase `versionCode` in `app/build.gradle.kts`, run
 
 ## 4. App content (Policy → App content)
 
-**Privacy policy:** https://sms.saubhagyagroup.com/privacy-policy
+**Privacy policy:** https://ai.saubhagyagroup.com/privacy (terms: https://ai.saubhagyagroup.com/terms)
 
 **App access:** "All or some functionality is restricted" → give reviewers
-instructions: _Sign in at https://sms.saubhagyagroup.com, copy the API key
-from Settings, paste it into the app. Server URL is pre-filled._ (Create a
-reviewer account and give its API key here.)
+instructions: _Sign in at https://ai.saubhagyagroup.com with the reviewer
+account below, open SMS & Voice → Phones → Add an SMS phone, and scan the QR
+code with the app (or paste the pk_… key; the server URL is pre-filled)._
+(Create a Saubhagya AI test business for the reviewer and give its sign-in here.
+sms.saubhagyagroup.com is retired; see saubhagya-ai docs/SMS_RETIREMENT_PLAN.md.)
 
 **Ads:** No ads.
 
@@ -85,7 +87,7 @@ These are restricted on Play; you must submit the declaration form.
   "Cross-device synchronization or transfer of SMS or calls").
 - Description to paste:
 
-  > Saubhagya SMS turns a company-owned Android phone into an SMS gateway for
+  > SMS by Saubhagya turns a company-owned Android phone into an SMS gateway for
   > Saubhagya Group. Our web dashboard and API ask the phone to send SMS
   > (SEND_SMS) to our customers, and incoming SMS (RECEIVE_SMS, READ_SMS,
   > RECEIVE_MMS) are forwarded to the same user's dashboard and webhooks so
@@ -105,8 +107,8 @@ These are restricted on Play; you must submit the declaration form.
 - Short description (≤80): `SMS gateway for Saubhagya Group — send and receive SMS from your Android phone.`
 - Full description:
 
-  > Saubhagya SMS connects an Android phone to the Saubhagya Group SMS
-  > dashboard (sms.saubhagyagroup.com). Messages sent from the dashboard or API
+  > SMS by Saubhagya connects an Android phone to Saubhagya AI
+  > (ai.saubhagyagroup.com). Messages sent from Saubhagya AI or its API
   > are delivered from the phone's SIM, and replies and missed calls are sent
   > back to the dashboard and your webhooks.
   >

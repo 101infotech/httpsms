@@ -67,7 +67,10 @@ class PairingService : Service() {
                 when (val result = ShellLauncher.ensureRunning(this)) {
                     ShellLauncher.Result.Running -> "Call audio ready. You can close Settings."
                     ShellLauncher.Result.PairingRequired -> "Pairing was not accepted. Try again."
-                    ShellLauncher.Result.NeedsWifi -> "Paired. Connect to a Wi-Fi network to start call audio."
+                    ShellLauncher.Result.NeedsWifi -> {
+                        com.httpsms.voice.VoiceAudioRestart.schedule(this)
+                        "Paired. Connect to a Wi-Fi network to start call audio."
+                    }
                     is ShellLauncher.Result.Failed -> "Paired, but start failed: ${result.reason}"
                 }
             } catch (e: Exception) {
@@ -115,7 +118,7 @@ class PairingService : Service() {
 
     private fun builder(text: String) = Notification.Builder(this, CHANNEL_ID)
         .setSmallIcon(android.R.drawable.stat_sys_phone_call)
-        .setContentTitle("Saubhagya SMS: voice call setup")
+        .setContentTitle("SMS by Saubhagya: voice call setup")
         .setContentText(text)
         .setStyle(Notification.BigTextStyle().bigText(text))
         .setOnlyAlertOnce(false)

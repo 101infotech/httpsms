@@ -19,7 +19,14 @@ data class SettingsUiState(
     val isActiveSIM2: Boolean = false,
     val isIncomingCallEventsSIM2Enabled: Boolean = false,
     val encryptionKey: String = "",
-    val isEncryptReceivedMessagesEnabled: Boolean = false
+    val isEncryptReceivedMessagesEnabled: Boolean = false,
+    /** SIM 2 is paired to another company with its own key. */
+    val sim2HasOwnCompany: Boolean = false,
+    /** The company each SIM sends for (from the server). */
+    val companySIM1: String? = null,
+    val companySIM2: String? = null,
+    val companyIssueSIM1: String? = null,
+    val companyIssueSIM2: String? = null,
 )
 
 class SettingsViewModel : ViewModel() {
@@ -39,7 +46,12 @@ class SettingsViewModel : ViewModel() {
             isActiveSIM2 = Settings.getActiveStatus(context, Constants.SIM2),
             isIncomingCallEventsSIM2Enabled = Settings.isIncomingCallEventsEnabled(context, Constants.SIM2),
             encryptionKey = Settings.getEncryptionKey(context) ?: "",
-            isEncryptReceivedMessagesEnabled = Settings.encryptReceivedMessages(context)
+            isEncryptReceivedMessagesEnabled = Settings.encryptReceivedMessages(context),
+            sim2HasOwnCompany = Settings.getSim2ApiKey(context) != null,
+            companySIM1 = Settings.getCompany(context, Constants.SIM1),
+            companySIM2 = Settings.getCompany(context, Constants.SIM2),
+            companyIssueSIM1 = Settings.getCompanyIssue(context, Constants.SIM1),
+            companyIssueSIM2 = Settings.getCompanyIssue(context, Constants.SIM2),
         )
     }
 
@@ -97,6 +109,7 @@ class SettingsViewModel : ViewModel() {
 
     fun logout(context: Context, onLogoutComplete: () -> Unit) {
         Settings.setApiKeyAsync(context, null)
+        Settings.setSim2ApiKey(context, null)
         Settings.setSIM1PhoneNumber(context, null)
         Settings.setSIM2PhoneNumber(context, null)
         Settings.setActiveStatusAsync(context, true, Constants.SIM1)

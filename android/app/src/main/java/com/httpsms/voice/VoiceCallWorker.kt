@@ -36,6 +36,7 @@ class VoiceCallWorker(appContext: Context, params: WorkerParameters) : Worker(ap
         if (!Settings.isLoggedIn(applicationContext)) return Result.failure()
         val api = VoiceApi.create(applicationContext)
         val job = api.outstanding(callId) ?: return Result.success() // cancelled or already handled
+        VoiceHistory.start(applicationContext, callId, job.to)
         val fail = { reason: String ->
             Timber.w("voice call $callId not placed: $reason")
             api.event(callId, "failed", reason = reason)
@@ -44,7 +45,7 @@ class VoiceCallWorker(appContext: Context, params: WorkerParameters) : Worker(ap
         }
 
         if (!VoiceStatus.supported()) return fail("Voice calls need Android 11 or newer on the phone")
-        if (!VoiceStatus.isDefaultDialer(applicationContext)) return fail("Saubhagya SMS is not the default phone app on this phone")
+        if (!VoiceStatus.isDefaultDialer(applicationContext)) return fail("SMS by Saubhagya is not the default phone app on this phone")
         if (applicationContext.checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
             return fail("The app has no permission to make calls")
         }
@@ -52,8 +53,14 @@ class VoiceCallWorker(appContext: Context, params: WorkerParameters) : Worker(ap
         when (val r = ShellLauncher.ensureRunning(applicationContext)) {
             ShellLauncher.Result.Running -> Unit
             ShellLauncher.Result.PairingRequired -> return fail("Call audio is not set up: open Voice calls in the app")
-            ShellLauncher.Result.NeedsWifi -> return fail("Call audio needs Wi-Fi to start after a restart: connect the phone to Wi-Fi")
-            is ShellLauncher.Result.Failed -> return fail("Call audio could not start: ${r.reason}")
+            ShellLauncher.Result.NeedsWifi -> {
+                VoiceAudioRestart.schedule(applicationContext)
+                return fail("Call audio needs Wi-Fi to start after a restart: connect the phone to Wi-Fi")
+            }
+            is ShellLauncher.Result.Failed -> {
+                VoiceAudioRestart.schedule(applicationContext)
+                return fail("Call audio could not start: ${r.reason}")
+            }
         }
         val pcm = api.audio(job) ?: return fail("Could not download the recording")
 

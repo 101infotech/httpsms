@@ -28,7 +28,7 @@ object VoiceStatus {
         val paired = ShellLauncher.isPaired(context)
         val audio = paired && ShellClient(context).isRunning()
         val reason = when {
-            !dialer -> "Make Saubhagya SMS the default phone app"
+            !dialer -> "Make SMS by Saubhagya the default phone app"
             !paired -> "Set up call audio (one-time Wireless debugging pairing)"
             !audio -> "Call audio is paired but not running: connect to Wi-Fi and open Voice calls in the app"
             else -> null

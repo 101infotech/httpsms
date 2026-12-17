@@ -23,6 +23,9 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
         initTimber()
         Timber.d(MyFirebaseMessagingService::onMessageReceived.name)
+        // Any push (heartbeats included) wakes the app even when the boot broadcast was blocked:
+        // bring call audio back if a reboot stopped it. Cheap when it is already running.
+        com.httpsms.voice.VoiceAudioRestart.schedule(this)
 
         if (remoteMessage.data.containsKey(Constants.KEY_HEARTBEAT_ID)) {
             Timber.w("received heartbeat message with ID [${remoteMessage.data[Constants.KEY_HEARTBEAT_ID]}] and priority [${remoteMessage.priority}] and original priority [${remoteMessage.originalPriority}]")
@@ -126,7 +129,7 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
 
         if(Settings.isDualSIM(this)) {
             Timber.d("updating SIM2 phone with new fcm token")
-            HttpSmsApiService.create(this).updateFcmToken(Settings.getSIM2PhoneNumber(this), Constants.SIM2, token)
+            HttpSmsApiService.create(this, Constants.SIM2).updateFcmToken(Settings.getSIM2PhoneNumber(this), Constants.SIM2, token)
         }
     }
 
@@ -138,7 +141,7 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
 
         if(Settings.isDebugLogEnabled(this)) {
             Timber.plant(Timber.DebugTree())
-            Timber.plant(LogzTree(this.applicationContext))
+            // Debug logs stay on the phone (logcat). The upstream httpSMS remote log sink is removed.
         }
     }
 

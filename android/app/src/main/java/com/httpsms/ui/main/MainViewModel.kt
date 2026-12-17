@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.PowerManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.httpsms.CompanySync
 import com.httpsms.Constants
 import com.httpsms.HttpSmsApiService
 import com.httpsms.PhoneNumberSync
@@ -28,6 +29,11 @@ data class MainUiState(
     val phoneNumberSIM2: String = "",
     val isActiveSIM2: Boolean = false,
     val isDualSim: Boolean = false,
+    /** The company each SIM sends for (from the server). */
+    val companySIM1: String? = null,
+    val companySIM2: String? = null,
+    val companyIssueSIM1: String? = null,
+    val companyIssueSIM2: String? = null,
     val lastHeartbeatTime: String = "--",
     val isSmsPermissionGranted: Boolean = true,
     val isBatteryOptimizationDisabled: Boolean = true,
@@ -56,6 +62,7 @@ class MainViewModel : ViewModel() {
             try {
                 withContext(Dispatchers.IO) {
                     PhoneNumberSync.sync(appContext)
+                    CompanySync.sync(appContext)
                 }
                 updateState(appContext, appVersion)
             } finally {
@@ -77,7 +84,7 @@ class MainViewModel : ViewModel() {
         } else {
             val timestampZdt = ZonedDateTime.ofInstant(Instant.ofEpochMilli(timestamp), ZoneOffset.UTC)
             val localTime = timestampZdt.withZoneSameInstant(ZoneId.systemDefault())
-            localTime.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+            com.httpsms.logs.relativeTime(localTime.toInstant().toEpochMilli())
         }
 
         val smsPermissions = arrayOf(
@@ -98,6 +105,10 @@ class MainViewModel : ViewModel() {
             phoneNumberSIM2 = phone2,
             isActiveSIM2 = active2,
             isDualSim = isDualSim,
+            companySIM1 = Settings.getCompany(context, Constants.SIM1),
+            companySIM2 = Settings.getCompany(context, Constants.SIM2),
+            companyIssueSIM1 = Settings.getCompanyIssue(context, Constants.SIM1),
+            companyIssueSIM2 = Settings.getCompanyIssue(context, Constants.SIM2),
             lastHeartbeatTime = lastHeartbeat,
             isSmsPermissionGranted = allGranted,
             isBatteryOptimizationDisabled = batteryOptimized,

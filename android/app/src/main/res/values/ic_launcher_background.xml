@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#FAF6F1</color>
+    <!-- SMS by Saubhagya: forest green behind the white bubble (assets/branding/sms in the saubhagya-ai repo). -->
+    <color name="ic_launcher_background">#0B3B2E</color>
 </resources>

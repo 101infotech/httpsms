@@ -38,6 +38,9 @@ class MainActivity : AppCompatActivity() {
 
         initTimber()
 
+        // After a reboot the boot broadcast can be blocked (Xiaomi "Autostart" off), so start call audio here too.
+        com.httpsms.voice.VoiceAudioRestart.schedule(this)
+
         redirectToLogin()
 
         viewModel.initialize(this, getString(R.string.app_version, BuildConfig.VERSION_NAME))
@@ -46,10 +49,10 @@ class MainActivity : AppCompatActivity() {
             HttpSmsTheme {
                 MainScreen(
                     viewModel = viewModel,
-                    onSettingsClick = { onSettingsClick(SettingsActivity.TAB_SETTINGS) },
-                    onSimsClick = { onSettingsClick(SettingsActivity.TAB_SIMS) },
+                    onSettingsClick = { com.httpsms.ui.main.MainTabs.open(this, com.httpsms.ui.main.MainTabs.SETTINGS) },
+                    onSimsClick = { com.httpsms.ui.main.MainTabs.open(this, com.httpsms.ui.main.MainTabs.SIMS) },
                     onSmsPermissionClick = {
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://httpsms.com/blog/grant-send-and-read-sms-permissions-on-android"))
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://ai.saubhagyagroup.com/help/sms-permissions/"))
                         startActivity(intent)
                     },
                     onBatteryOptimizationClick = {
@@ -58,7 +61,8 @@ class MainActivity : AppCompatActivity() {
                         intent.data = Uri.parse("package:$packageName")
                         startActivity(intent)
                     },
-                    onVoiceClick = { startActivity(Intent(this, com.httpsms.voice.VoiceActivity::class.java)) },
+                    onVoiceClick = { com.httpsms.ui.main.MainTabs.open(this, com.httpsms.ui.main.MainTabs.CALLS) },
+                    onMessagesClick = { com.httpsms.ui.main.MainTabs.open(this, com.httpsms.ui.main.MainTabs.MESSAGES) },
                     onHeartbeatClick = {
                         viewModel.sendHeartbeat(this) { error ->
                             if (error != null) {
@@ -195,7 +199,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun sendFCMToken(timestamp: Long, context:Context, phoneNumber: String, sim: String) {
         Thread {
-            val response = HttpSmsApiService.create(context).updateFcmToken(phoneNumber, sim,Settings.getFcmToken(context) ?: "")
+            val response = HttpSmsApiService.create(context, sim).updateFcmToken(phoneNumber, sim,Settings.getFcmToken(context) ?: "")
             if (response.first != null) {
                 Settings.setUserID(context, response.first!!.userID)
                 Settings.setFcmTokenLastUpdateTimestampAsync(context, timestamp)
@@ -215,15 +219,8 @@ class MainActivity : AppCompatActivity() {
 
         if(Settings.isDebugLogEnabled(this)) {
             Timber.plant(Timber.DebugTree())
-            Timber.plant(LogzTree(this.applicationContext))
+            // Debug logs stay on the phone (logcat). The upstream httpSMS remote log sink is removed.
         }
-    }
-
-    private fun onSettingsClick(tab: Int) {
-        Timber.d("settings tab [$tab] clicked")
-        val switchActivityIntent = Intent(this, SettingsActivity::class.java)
-        switchActivityIntent.putExtra(SettingsActivity.EXTRA_TAB, tab)
-        startActivity(switchActivityIntent)
     }
 
     private fun redirectToLogin():Boolean {

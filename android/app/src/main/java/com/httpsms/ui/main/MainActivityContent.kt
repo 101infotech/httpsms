@@ -29,6 +29,9 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SimCard
@@ -49,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.httpsms.R
+import com.httpsms.ui.components.CompanyLine
 import com.httpsms.ui.components.FloatingTabBar
 import com.httpsms.ui.components.IconTile
 import com.httpsms.ui.components.LotusBadge
@@ -60,9 +64,11 @@ import com.httpsms.ui.theme.BricolageGrotesque
 import com.httpsms.ui.theme.LocalSgColors
 import java.util.Locale
 
-/** Tabs shared by the Home and Settings screens. */
+/** Tabs shared by the Home, SIMs, Calls and Settings screens (indexes in [com.httpsms.ui.main.MainTabs]). */
 val SgMainTabs = listOf(
     SgTab("Home", Icons.Outlined.Home, Icons.Filled.Home),
+    SgTab("Messages", Icons.AutoMirrored.Outlined.Chat, Icons.AutoMirrored.Filled.Chat),
+    SgTab("Calls", Icons.Outlined.Call, Icons.Filled.Call),
     SgTab("SIMs", Icons.Outlined.SimCard, Icons.Filled.SimCard),
     SgTab("Settings", Icons.Outlined.Settings, Icons.Filled.Settings),
 )
@@ -76,6 +82,7 @@ fun MainScreen(
     onBatteryOptimizationClick: () -> Unit,
     onHeartbeatClick: () -> Unit,
     onVoiceClick: () -> Unit = {},
+    onMessagesClick: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val needsAttention = !uiState.isSmsPermissionGranted || !uiState.isBatteryOptimizationDisabled
@@ -105,7 +112,7 @@ fun MainScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "Saubhagya SMS",
+                        text = "SMS by Saubhagya",
                         style = MaterialTheme.typography.headlineSmall,
                         color = MaterialTheme.colorScheme.onBackground
                     )
@@ -164,30 +171,6 @@ fun MainScreen(
                 }
             }
 
-            // Voice messages: this phone calls customers and plays the owner's recording.
-            SgCard(contentPadding = 0.dp) {
-                Box(modifier = Modifier.clickable(onClick = onVoiceClick).padding(horizontal = 16.dp, vertical = 4.dp)) {
-                    SgRow(
-                        title = "Voice calls",
-                        subtitle = "Call customers and play your recorded message",
-                        leading = {
-                            IconTile(
-                                Icons.Filled.Call,
-                                MaterialTheme.colorScheme.secondaryContainer,
-                                MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        },
-                        trailing = {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    )
-                }
-            }
-
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -203,9 +186,9 @@ fun MainScreen(
                         modifier = Modifier.clickable(onClick = onSimsClick)
                     )
                 }
-                SimCard(slot = 1, phoneNumber = uiState.phoneNumberSIM1, isActive = uiState.isActiveSIM1)
+                SimCard(slot = 1, phoneNumber = uiState.phoneNumberSIM1, isActive = uiState.isActiveSIM1, company = uiState.companySIM1, issue = uiState.companyIssueSIM1)
                 if (uiState.isDualSim) {
-                    SimCard(slot = 2, phoneNumber = uiState.phoneNumberSIM2, isActive = uiState.isActiveSIM2)
+                    SimCard(slot = 2, phoneNumber = uiState.phoneNumberSIM2, isActive = uiState.isActiveSIM2, company = uiState.companySIM2, issue = uiState.companyIssueSIM2)
                 }
             }
 
@@ -222,8 +205,10 @@ fun MainScreen(
             selectedIndex = 0,
             onSelect = {
                 when (it) {
-                    1 -> onSimsClick()
-                    2 -> onSettingsClick()
+                    MainTabs.SIMS -> onSimsClick()
+                    MainTabs.CALLS -> onVoiceClick()
+                    MainTabs.SETTINGS -> onSettingsClick()
+                    MainTabs.MESSAGES -> onMessagesClick()
                 }
             },
             modifier = Modifier.align(Alignment.BottomCenter)
@@ -231,7 +216,7 @@ fun MainScreen(
     }
 }
 
-/** Maroon hero card: gateway status, last heartbeat, heartbeat action. */
+/** Forest hero card: gateway status, last heartbeat, heartbeat action. */
 @Composable
 private fun GatewayCard(
     isActive: Boolean,
@@ -343,7 +328,7 @@ private fun AttentionRow(
 }
 
 @Composable
-private fun SimCard(slot: Int, phoneNumber: String, isActive: Boolean) {
+private fun SimCard(slot: Int, phoneNumber: String, isActive: Boolean, company: String?, issue: String? = null) {
     val formatted = PhoneNumberUtils.formatNumber(phoneNumber, Locale.getDefault().country) ?: phoneNumber
     SgCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -374,6 +359,7 @@ private fun SimCard(slot: Int, phoneNumber: String, isActive: Boolean) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                CompanyLine(company, issue)
             }
             if (isActive) {
                 StatusPill(

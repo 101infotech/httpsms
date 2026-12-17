@@ -19,7 +19,11 @@ import java.util.logging.Level
 import java.util.logging.Logger.getLogger
 
 
-class HttpSmsApiService(private val apiKey: String, private val baseURL: URI) {
+/**
+ * [fallback]: on a phone shared by two companies (one per SIM), the other company's key. A message id belongs to
+ * one of them, so message calls that the first key doesn't know are tried with the other.
+ */
+class HttpSmsApiService(private val apiKey: String, private val baseURL: URI, private val fallback: HttpSmsApiService? = null) {
     private val apiKeyHeader = "x-api-key"
     private val clientVersionHeader = "X-Client-Version"
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -30,11 +34,16 @@ class HttpSmsApiService(private val apiKey: String, private val baseURL: URI) {
     }
 
     companion object {
+        /** For messages and heartbeats: the main key, then SIM 2's company key if it has its own. */
         fun create(context: Context): HttpSmsApiService {
-            return HttpSmsApiService(
-                Settings.getApiKeyOrDefault(context),
-                Settings.getServerUrlOrDefault(context)
-            )
+            val server = Settings.getServerUrlOrDefault(context)
+            val sim2 = Settings.getSim2ApiKey(context)?.let { HttpSmsApiService(it, server) }
+            return HttpSmsApiService(Settings.getApiKeyOrDefault(context), server, sim2)
+        }
+
+        /** For what happens on one SIM (an SMS or call it received, its number): that SIM's company. */
+        fun create(context: Context, sim: String): HttpSmsApiService {
+            return HttpSmsApiService(Settings.getApiKeyForSim(context, sim), Settings.getServerUrlOrDefault(context))
         }
     }
 
@@ -59,7 +68,25 @@ class HttpSmsApiService(private val apiKey: String, private val baseURL: URI) {
 
         Timber.e("invalid response with code [${response.code}]")
         response.close()
-        return null
+        return fallback?.getOutstandingMessage(messageID)
+    }
+
+    /** The phones this key is for, with the HTTP status (-1 when the server could not be reached). */
+    fun getMyPhonesWithStatus(): Pair<List<Phone>?, Int> {
+        val request: Request = Request.Builder()
+            .url(resolveURL("/v1/phones/me"))
+            .header(apiKeyHeader, apiKey)
+            .header(clientVersionHeader, BuildConfig.VERSION_NAME)
+            .build()
+        return try {
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string()
+                if (!response.isSuccessful || body == null) Pair(null, response.code) else Pair(ResponsePhones.fromJson(body)?.data, response.code)
+            }
+        } catch (e: Exception) {
+            Timber.e(e, "Exception while fetching phones")
+            Pair(null, -1)
+        }
     }
 
     fun getMyPhones(): List<Phone>? {
@@ -159,7 +186,14 @@ class HttpSmsApiService(private val apiKey: String, private val baseURL: URI) {
         return true
     }
 
+    /** Every company on this phone gets the heartbeat (one per SIM when SIM 2 has its own company). */
     fun storeHeartbeat(phoneNumbers: Array<String>, charging: Boolean): Boolean {
+        val own = storeOwnHeartbeat(phoneNumbers, charging)
+        val other = fallback?.storeOwnHeartbeat(phoneNumbers, charging) ?: true
+        return own && other
+    }
+
+    private fun storeOwnHeartbeat(phoneNumbers: Array<String>, charging: Boolean): Boolean {
         val body = """
             {
               "charging": $charging,
@@ -270,6 +304,8 @@ class HttpSmsApiService(private val apiKey: String, private val baseURL: URI) {
         val response = client.newCall(request).execute()
         if (response.code == 404) {
             response.close()
+            // Maybe it's the other company's message (phone shared per SIM).
+            if (fallback != null) return fallback.sendEvent(messageId, event, timestamp, reason)
             Timber.i( "[$event] event sent successfully but message with ID [$messageId] has been deleted" )
             return true
         }

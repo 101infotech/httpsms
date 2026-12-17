@@ -27,7 +27,7 @@ data class VoiceJob(
 )
 
 /** Saubhagya AI's voice endpoints (/sms/v1/calls/…, /sms/v1/voice/status), with the same device key as SMS. */
-class VoiceApi(private val apiKey: String, private val baseURL: URI) {
+class VoiceApi(private val apiKey: String, private val baseURL: URI, private val context: Context? = null) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
@@ -36,7 +36,7 @@ class VoiceApi(private val apiKey: String, private val baseURL: URI) {
     private val json = "application/json; charset=utf-8".toMediaType()
 
     companion object {
-        fun create(context: Context) = VoiceApi(Settings.getApiKeyOrDefault(context), Settings.getServerUrlOrDefault(context))
+        fun create(context: Context) = VoiceApi(Settings.getApiKeyOrDefault(context), Settings.getServerUrlOrDefault(context), context.applicationContext)
 
         fun sha256(bytes: ByteArray): String =
             MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
@@ -90,7 +90,13 @@ class VoiceApi(private val apiKey: String, private val baseURL: URI) {
         ringMs: Long? = null,
         disconnectCause: Int? = null,
         reason: String? = null,
-    ): Boolean = post("/v1/calls/$callId/events", JSONObject().apply {
+    ): Boolean {
+        // Local copy for the Calls tab, kept even when the server can't be reached.
+        context?.let { runCatching { VoiceHistory.event(it, callId, event, playedMs, reason) } }
+        return postEvent(callId, event, playedMs, ringMs, disconnectCause, reason)
+    }
+
+    private fun postEvent(callId: String, event: String, playedMs: Long?, ringMs: Long?, disconnectCause: Int?, reason: String?): Boolean = post("/v1/calls/$callId/events", JSONObject().apply {
         put("event", event)
         playedMs?.let { put("played_ms", it) }
         ringMs?.let { put("ring_ms", it) }

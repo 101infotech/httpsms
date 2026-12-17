@@ -7,6 +7,7 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +44,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -73,9 +75,10 @@ fun FloatingTabBar(
             .padding(horizontal = 16.dp, vertical = 16.dp)
             .fillMaxWidth()
             .height(68.dp)
-            .shadow(16.dp, RoundedCornerShape(34.dp), ambientColor = Color(0x331F1A1C), spotColor = Color(0x331F1A1C)),
+            .shadow(16.dp, RoundedCornerShape(34.dp), ambientColor = Color(0x2E0B1F18), spotColor = Color(0x2E0B1F18)),
         shape = RoundedCornerShape(34.dp),
         color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(
             modifier = Modifier
@@ -132,25 +135,25 @@ fun FloatingTabBar(
     }
 }
 
-/** Official Saubhagya Group lotus mark inside a blush circle, used as the app avatar. */
+/** Saubhagya AI mark inside a soft forest circle, used as the app avatar. */
 @Composable
 fun LotusBadge(size: Dp = 48.dp) {
     Box(
         modifier = Modifier
             .size(size)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.primaryContainer),
+            .clip(CircleShape),
         contentAlignment = Alignment.Center,
     ) {
+        // The SMS by Saubhagya icon: white bubble with the sparkle on forest green.
         Image(
-            painter = painterResource(id = R.drawable.saubhagya_mark),
+            painter = painterResource(id = R.drawable.sms_logo),
             contentDescription = null,
-            modifier = Modifier.size(size * 0.72f),
+            modifier = Modifier.size(size),
         )
     }
 }
 
-/** Borderless white card with the soft Saubhagya shadow. */
+/** White card with a hairline border, the same card the Saubhagya AI dashboard uses. */
 @Composable
 fun SgCard(
     modifier: Modifier = Modifier,
@@ -158,11 +161,10 @@ fun SgCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .shadow(2.dp, RoundedCornerShape(24.dp), ambientColor = Color(0x141F1A1C), spotColor = Color(0x141F1A1C)),
-        shape = RoundedCornerShape(24.dp),
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(modifier = Modifier.padding(contentPadding), content = content)
     }
@@ -179,7 +181,7 @@ fun IconTile(
     Box(
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(background),
         contentAlignment = Alignment.Center,
     ) {
@@ -271,4 +273,28 @@ fun StatusPill(text: String, background: Color, content: Color) {
     ) {
         Text(text = text, color = content, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
+}
+
+/**
+ * Which company a SIM sends for, from the server. When it isn't known, says why instead of waiting forever:
+ * not connected (key refused), can't reach the server, or the server doesn't report it yet.
+ */
+@Composable
+fun CompanyLine(company: String?, issue: String? = null) {
+    val (text, bad) = when {
+        issue == "rejected" -> Pair("Not connected: pair this SIM again", true)
+        company != null && issue == "offline" -> Pair("For $company · offline, retrying", false)
+        company != null -> Pair("For $company", false)
+        issue == "offline" -> Pair("Can't reach Saubhagya AI · retrying", true)
+        issue == "unknown" -> Pair("Business name needs a server update", false)
+        else -> Pair("Checking company…", false)
+    }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = when { bad -> MaterialTheme.colorScheme.error; company != null -> MaterialTheme.colorScheme.primary; else -> MaterialTheme.colorScheme.onSurfaceVariant },
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
